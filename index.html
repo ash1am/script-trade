@@ -416,7 +416,7 @@ async function fetchWikiImages(names) {
   } catch {} finally { imgBusy = false; renderInv(); }
 }
 function imgFor(g) {
-  if (IMG[g.n]) return IMG[g.n];
+  if (IMG[g.n]) return IMG[g.n] + (IMG[g.n].includes('?') ? '&' : '?') + 'nr=1';
   return g.u && !/PrivateImage/i.test(g.u) ? g.u : '';
 }
 S.allStates = null;
