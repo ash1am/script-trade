@@ -260,11 +260,12 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
             </div>
           </details>
 
-          <details class="sec" open><summary><span class="ico">AT</span><span><b>Auto Task</b><br><span class="muted">Kerjakan kebutuhan pet otomatis</span></span><span class="n2">6</span></summary>
-            <div class="set"><div><div class="t">Auto Task</div><div class="d">Equip pet (bukan telur) yang punya task, lalu kerjakan: pet me, lapar, haus, camping, beach party, ice skating. Sleepy dan dirty menyusul.</div></div><input type="checkbox" class="tg" id="cTask" aria-label="Auto Task"></div>
+          <details class="sec" open><summary><span class="ico">AT</span><span><b>Auto Task</b><br><span class="muted">Kerjakan kebutuhan pet otomatis</span></span><span class="n2">7</span></summary>
+            <div class="set"><div><div class="t">Auto Task</div><div class="d">Equip pet (bukan telur) yang punya task, lalu kerjakan: pet me, lapar, haus, sleepy, dirty, toilet (pakai furnitur rumah), camping, beach party, ice skating.</div></div><input type="checkbox" class="tg" id="cTask" aria-label="Auto Task"></div>
             <div class="set wide"><div><div class="t">Pet yang dirawat</div><div class="d">Urut prioritas. Kosong = pet mana saja yang sedang punya task.</div></div><div class="chips" id="taskPetsChips"></div><input id="taskPetsInput" list="itemNames" placeholder="Ketik nama pet lalu Enter" autocomplete="off"></div>
             <div class="set wide"><div><div class="t">Makanan untuk lapar</div><div class="d">Urut prioritas. Kosong = makanan apa saja di tas (bukan minuman, bukan potion).</div></div><div class="chips" id="taskHungryChips"></div><input id="taskHungryInput" list="itemNames" placeholder="Ketik nama makanan lalu Enter" autocomplete="off"></div>
             <div class="set wide"><div><div class="t">Minuman untuk haus</div><div class="d">Urut prioritas. Kosong = minuman apa saja di tas (water, tea, lemonade, dan sejenisnya).</div></div><div class="chips" id="taskThirstyChips"></div><input id="taskThirstyInput" list="itemNames" placeholder="Ketik nama minuman lalu Enter" autocomplete="off"></div>
+            <div class="set"><div><div class="t">Beli water kalau habis</div><div class="d">Untuk task haus, beli Water di toko kalau tidak ada minuman di tas.</div></div><input type="checkbox" class="tg" id="cTaskBuy" aria-label="Beli water kalau habis"></div>
             <div class="set"><div><div class="t">Task lokasi</div><div class="d">Teleport ke area camping, pantai, atau ice skating saat pet butuh. Teleport berisiko lebih terdeteksi.</div></div><input type="checkbox" class="tg" id="cTaskLoc" aria-label="Task lokasi"></div>
             <div class="set"><div><div class="t">Kembali setelah task lokasi</div><div class="d">Balik ke posisi sebelumnya setelah task lokasi selesai.</div></div><input type="checkbox" class="tg" id="cTaskBack" aria-label="Kembali setelah task lokasi"></div>
           </details>
@@ -344,7 +345,7 @@ function normCfg(c) {
     AutoAccept: c.AutoAccept !== false, Paused: c.Paused === true, Webhook: c.Webhook || '',
     ReduceGraphics: !!c.ReduceGraphics, HideAssets: !!c.HideAssets, Disable3D: !!c.Disable3D, FpsCap: Math.max(0, +c.FpsCap || 0),
     AutoTask: (t => ({ Enabled: !!t.Enabled, Pets: normList(t.Pets).map(String), FoodHungry: normList(t.FoodHungry).map(String),
-      FoodThirsty: normList(t.FoodThirsty).map(String), Locations: t.Locations !== false, ReturnAfter: !!t.ReturnAfter }))(c.AutoTask || {}),
+      FoodThirsty: normList(t.FoodThirsty).map(String), Locations: t.Locations !== false, ReturnAfter: !!t.ReturnAfter, BuyWater: t.BuyWater !== false }))(c.AutoTask || {}),
     AutoPetPen: (p => ({ Enabled: !!p.Enabled, Pets: normList(p.Pets).map(String), Exclude: normList(p.Exclude).map(String),
       MaxSlots: Math.max(1, +p.MaxSlots || 8) }))(c.AutoPetPen || {}),
     AutoAcceptTrade: { Enabled: !!aat.Enabled, Whitelist: wl.filter(Boolean) }
@@ -570,7 +571,7 @@ function renderCfg() {
   $('penPetsChips').innerHTML = chipList(pen.Pets, 'AutoPetPen.Pets') || '<span class="muted">Pet apa saja</span>';
   $('penExclChips').innerHTML = chipList(pen.Exclude, 'AutoPetPen.Exclude') || '<span class="muted">Tidak ada</span>';
   const tk = c.AutoTask;
-  $('cTask').checked = tk.Enabled; $('cTaskLoc').checked = tk.Locations; $('cTaskBack').checked = tk.ReturnAfter;
+  $('cTask').checked = tk.Enabled; $('cTaskLoc').checked = tk.Locations; $('cTaskBack').checked = tk.ReturnAfter; $('cTaskBuy').checked = tk.BuyWater;
   $('taskPetsChips').innerHTML = chipList(tk.Pets, 'AutoTask.Pets') || '<span class="muted">Pet mana saja</span>';
   $('taskHungryChips').innerHTML = chipList(tk.FoodHungry, 'AutoTask.FoodHungry') || '<span class="muted">Otomatis</span>';
   $('taskThirstyChips').innerHTML = chipList(tk.FoodThirsty, 'AutoTask.FoodThirsty') || '<span class="muted">Otomatis</span>';
@@ -666,6 +667,7 @@ $('cPenMax').oninput = e => { ensureCfg().AutoPetPen.MaxSlots = Math.max(1, Math
 $('cTask').onchange = e => { ensureCfg().AutoTask.Enabled = e.target.checked; };
 $('cTaskLoc').onchange = e => { ensureCfg().AutoTask.Locations = e.target.checked; };
 $('cTaskBack').onchange = e => { ensureCfg().AutoTask.ReturnAfter = e.target.checked; };
+$('cTaskBuy').onchange = e => { ensureCfg().AutoTask.BuyWater = e.target.checked; };
 const chipArr = path => { const [g, k] = path.split('.'); return ensureCfg()[g][k]; };
 [['penPetsInput', 'AutoPetPen.Pets'], ['penExclInput', 'AutoPetPen.Exclude'], ['taskPetsInput', 'AutoTask.Pets'],
  ['taskHungryInput', 'AutoTask.FoodHungry'], ['taskThirstyInput', 'AutoTask.FoodThirsty']].forEach(([id, key]) => {

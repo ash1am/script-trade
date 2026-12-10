@@ -1300,6 +1300,14 @@ do
         local grabR = R("PetObjectAPI/GrabPetObject")
         local consumeR = R("PetAPI/ConsumeFoodObject")
         local petMeR = R("AilmentsAPI/ProgressPetMeAilment")
+        local activateR = R("HousingAPI/ActivateFurniture")
+        local exitFurnR = R("PetAPI/ExitFurnitureUseStates")
+        local buyR = R("ShopAPI/BuyItem")
+        local prepR = R("LocationAPI/PrepareStreamedInterior")
+        local doorR = R("AdoptAPI/SendPassiveDoorEnter")
+        local setLocR = R("LocationAPI/SetLocation")
+        local subR = R("HousingAPI/SubscribeToHouse")
+        local where = nil -- "home" / "main" / nil (belum tahu)
         local EQUIP_OPTS = { equip_as_last = false, use_sound_delay = true }
 
         local LOCATIONS = {
@@ -1346,7 +1354,9 @@ do
             return false
         end
 
-        local SUPPORTED = { pet_me = true, hungry = true, thirsty = true, camping = true, beach_party = true, ice_skating = true }
+        local SUPPORTED = { pet_me = true, hungry = true, thirsty = true, camping = true, beach_party = true, ice_skating = true,
+            sleepy = true, dirty = true, toilet = true }
+        local FURN = { sleepy = { "bed", "sleepingbag" }, dirty = { "shower", "bathtub", "tub" }, toilet = { "toilet" } }
 
         local function pickPet(T)
             local pets = (data().inventory or {}).pets or {}
@@ -1370,24 +1380,102 @@ do
         end
 
         local function findPetModel(uid)
-            local pets = (data().inventory or {}).pets or {}
-            local it = pets[uid]
-            if not it then return nil end
-            local nm = nameOf("pets", it.id)
             for _, w in pairs(data().pet_char_wrappers or {}) do
-                if type(w) == "table" and (w.pet_unique == uid or w.unique == uid) and typeof(w.char) == "Instance" then
-                    return w.char
+                if type(w) == "table" then
+                    local match = w.pet_unique == uid or w.unique == uid or w.pet_id == uid
+                    if match then
+                        for _, v in pairs(w) do
+                            if typeof(v) == "Instance" and v:IsA("Model") then return v end
+                        end
+                    end
                 end
             end
-            local folder = workspace:FindFirstChild("Pets")
-            if folder then
-                local m = folder:FindFirstChild(nm)
-                if m then return m end
+            local it = ((data().inventory or {}).pets or {})[uid]
+            local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if not it or not hrp then return nil end
+            local nm = nameOf("pets", it.id)
+            local best, bestD
+            for _, m in ipairs(workspace:GetDescendants()) do
+                if m:IsA("Model") and m.Name == nm and m.PrimaryPart then
+                    local d = (m.PrimaryPart.Position - hrp.Position).Magnitude
+                    if not bestD or d < bestD then best, bestD = m, d end
+                end
             end
-            return nil
+            return best
         end
 
-        local function feed(petUid, kind, T)
+        local function goHome()
+            if not doorR then return end
+            pcall(function()
+                doorR:FireServer("housing", "MainDoor", { house_owner = LocalPlayer, start_transparency = 1, studs_ahead_of_door = 4 })
+                if subR then subR:FireServer(LocalPlayer) end
+                if setLocR then setLocR:FireServer("housing", LocalPlayer) end
+            end)
+            where = "home"
+            print("[AutoTask] pulang ke rumah")
+            task.wait(7)
+        end
+        local function goMain()
+            if not doorR then return end
+            pcall(function()
+                if prepR then prepR:InvokeServer("MainMap!Winter26", "MainDoor") end
+                doorR:FireServer("MainMap", "MainDoor", {})
+                if setLocR then setLocR:FireServer("MainMap", nil, "Winter26") end
+            end)
+            where = "main"
+            print("[AutoTask] pergi ke map utama")
+            task.wait(7)
+        end
+
+        local furnLogged = false
+        local function findFurniture(kind)
+            local words = FURN[kind]
+            local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if not words or not hrp then return nil end
+            local best, bestD, seen = nil, nil, {}
+            for _, m in ipairs(workspace:GetDescendants()) do
+                if m:IsA("Model") and m.Name:match("^f%-%d+$") then
+                    local inner = m:FindFirstChildWhichIsA("Model")
+                    local kname = (inner and inner.Name or m:GetAttribute("furniture_kind") or ""):lower()
+                    if #seen < 30 then seen[#seen + 1] = m.Name .. "=" .. kname end
+                    for _, w in ipairs(words) do
+                        if kname:find(w, 1, true) then
+                            local use = m:FindFirstChild("UseBlock", true) or m:FindFirstChild("Seat1", true)
+                            if use and use:IsA("BasePart") then
+                                local d = (use.Position - hrp.Position).Magnitude
+                                if not bestD or d < bestD then best, bestD = { id = m.Name, part = use, kind = kname }, d end
+                            end
+                            break
+                        end
+                    end
+                end
+            end
+            if not furnLogged and #seen > 0 then
+                furnLogged = true
+                print("[AutoTask] furnitur terdeteksi:", table.concat(seen, ", "))
+            end
+            return best
+        end
+
+        local function useFurniture(petUid, kind)
+            local f = findFurniture(kind)
+            if not f and where ~= "home" then goHome(); f = findFurniture(kind) end
+            if not f then
+                print("[AutoTask] tidak ada furnitur untuk", kind)
+                return false
+            end
+            local petModel = findPetModel(petUid)
+            local ok, err = pcall(function()
+                activateR:InvokeServer(LocalPlayer, f.id, f.part.Name, { cframe = f.part.CFrame }, petModel)
+            end)
+            print("[AutoTask]", kind, "-> pakai", f.kind, f.id, ok and "" or tostring(err))
+            local t = 0
+            while alive() and t < 45 and hasAilment(petUid, kind) do task.wait(2); t = t + 2 end
+            if exitFurnR then pcall(function() exitFurnR:InvokeServer(petUid) end) end
+            return not hasAilment(petUid, kind)
+        end
+
+        local function pickFood(kind, T)
             local foods = (data().inventory or {}).food or {}
             local listName = kind == "thirsty" and T.FoodThirsty or T.FoodHungry
             local prefs = {}
@@ -1409,35 +1497,32 @@ do
                     end
                 end
             end
+            return pick
+        end
+
+        local function feed(petUid, kind, T)
+            local pick = pickFood(kind, T)
+            if not pick and kind == "thirsty" and buyR and T.BuyWater ~= false then
+                pcall(function() buyR:InvokeServer("food", "water", { buy_count = 1 }) end)
+                print("[AutoTask] beli water")
+                task.wait(1.5)
+                pick = pickFood(kind, T)
+            end
             if not pick then
                 print("[AutoTask] tidak ada makanan/minuman untuk", kind)
                 return false
             end
-            pcall(function() equipR:InvokeServer(pick, EQUIP_OPTS) end)
-            task.wait(0.8)
-            pcall(function() useToolR:InvokeServer(pick, "START") end)
-            task.wait(0.5)
-            local obj
-            local conn = workspace.DescendantAdded:Connect(function(d)
-                if not obj and (d:IsA("Model") or d:IsA("BasePart")) and d.Name ~= "" then
-                    task.defer(function() if not obj and d.Parent then obj = d end end)
-                end
-            end)
-            local ok, res = pcall(function()
+            local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            local spawnCf = hrp and (hrp.CFrame * CFrame.new(0, -2, -3)) or nil
+            local ok, obj = pcall(function()
                 return createObjR:InvokeServer("__Enum_PetObjectCreatorType_2",
-                    { additional_consume_uniques = {}, pet_unique = petUid, unique_id = pick })
+                    { additional_consume_uniques = {}, spawn_cframe = spawnCf, pet_unique = petUid, unique_id = pick })
             end)
-            if ok and typeof(res) == "Instance" then obj = res end
-            task.wait(1)
-            conn:Disconnect()
-            pcall(function() unequipR:InvokeServer(pick) end)
-            if not obj then
-                print("[AutoTask] objek makanan tidak ditemukan (hasil:", tostring(res), ")")
+            if not ok or typeof(obj) ~= "Instance" then
+                print("[AutoTask] gagal membuat objek makanan:", tostring(obj))
                 return false
             end
-            local petModel = findPetModel(petUid)
-            if petModel and grabR then pcall(function() grabR:FireServer(petModel, obj) end) end
-            task.wait(1.5)
+            task.wait(0.3)
             pcall(function() consumeR:FireServer(obj, petUid) end)
             print("[AutoTask]", kind, "-> memberi", tostring(obj.Name))
             return true
@@ -1447,6 +1532,11 @@ do
             local pos = LOCATIONS[kind]
             local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
             if not pos or not hrp then return false end
+            if where ~= "main" then
+                goMain()
+                hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                if not hrp then return false end
+            end
             local back = hrp.CFrame
             hrp.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
             print("[AutoTask]", kind, "-> pergi ke lokasi")
@@ -1495,6 +1585,8 @@ do
                             elseif kind == "hungry" or kind == "thirsty" then
                                 feed(cur, kind, T)
                                 task.wait(4)
+                            elseif FURN[kind] and activateR then
+                                useFurniture(cur, kind)
                             elseif LOCATIONS[kind] and T.Locations ~= false then
                                 goTo(cur, kind)
                             end
