@@ -203,10 +203,6 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:2px;padding:3px 4px 3px 10px;border-radius:8px;background:var(--card);font-size:14px}
 .chip button{border:0;background:none;cursor:pointer;font-size:17px;padding:2px 6px;color:var(--mute)}
-.prog{display:grid;gap:8px;margin-top:4px}
-.pg{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;font-size:14px}
-.pg .bar{grid-column:1/-1;height:8px;border-radius:99px;background:var(--line);overflow:hidden}
-.pg .bar i{display:block;height:100%;background:var(--em)}
 .tpls{display:grid;gap:8px}
 .tpl{border:1.5px solid var(--line);border-radius:10px;padding:10px;display:grid;gap:8px}
 .tpl .sum{font-size:12px;color:var(--mute);overflow-wrap:anywhere}
@@ -239,49 +235,6 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
             <div class="set"><div><div class="t">Auto accept tawaran</div><div class="d">Terima tawaran Trade Hub yang cocok dengan daftar THEM.</div></div><input type="checkbox" class="tg" id="cAuto" aria-label="Auto accept tawaran"></div>
             <div class="set wide"><div><div class="t">YOU — item yang dipasang</div><div class="d">Dipakai di tiap slot (3 slot). Total maksimal 18 item.</div></div><div class="items" id="youRows"></div><div class="row"><button class="btn sm" type="button" data-add="YOU">+ Tambah item</button></div></div>
             <div class="set wide"><div><div class="t">THEM — item yang diminta</div><div class="d">Item yang harus diberikan pembeli. Open Offer = boleh tambah item bebas.</div></div><div class="items" id="themRows"></div><div class="row"><button class="btn sm" type="button" data-add="THEM">+ Tambah item</button><button class="btn sm" type="button" id="addOffer">+ Slot Open Offer</button></div></div>
-          </details>
-
-          <details class="sec" open><summary><span class="ico">TS</span><span><b>Trading System</b><br><span class="muted">Auto accept &amp; kirim trade langsung</span></span><span class="n2">3</span></summary>
-            <div class="set"><div><div class="t">Auto Accept Trades</div><div class="d">Terima permintaan trade, lalu Accept dan Confirm otomatis. Kamu tidak menaruh item.</div></div><input type="checkbox" class="tg" id="cAAT" aria-label="Auto Accept Trades"></div>
-            <div class="set wide"><div><div class="t">Terima hanya dari</div><div class="d">Username yang boleh. Kosong = siapa saja. Tekan Enter untuk menambah.</div></div><div class="chips" id="wlChips"></div><input id="wlInput" placeholder="Ketik username lalu Enter" autocomplete="off"></div>
-            <div class="set wide" id="sendSet"><div><div class="t">Auto Send Trades</div><div class="d">Kirim item dari akun ini ke satu atau banyak akun. Bot memecah jadi trade berisi maksimal 18 item dan mengirim ke akun tujuan satu per satu sampai totalnya terpenuhi. Bot langsung Accept dan Confirm tanpa memeriksa isi tawaran lawan, jadi kirim hanya ke akun yang kamu percaya.</div></div>
-              <div class="field"><label for="tgInput">Akun tujuan (harus satu server). Tekan Enter, atau tempel banyak username sekaligus.</label>
-                <div class="chips" id="tgChips"></div><input id="tgInput" placeholder="Ketik username lalu Enter" autocomplete="off"></div>
-              <div class="d" style="font-weight:600">Item dan total per akun tujuan</div>
-              <div class="items" id="sendRows"></div>
-              <div class="row"><button class="btn sm" type="button" data-add="SEND">+ Tambah item</button></div>
-              <div class="row">
-                <div class="field" style="width:150px"><label for="sPer">Item per trade</label><input id="sPer" type="number" min="1" max="18" value="18" inputmode="numeric"></div>
-                <div class="field" style="width:170px"><label for="sCool">Jeda antar trade (detik)</label><input id="sCool" type="number" min="3" value="10" inputmode="numeric"></div>
-              </div>
-              <p class="d" id="sendPlan"></p>
-              <div class="row"><button class="btn pri" id="doSend" type="button">Mulai kirim</button><button class="btn" id="stopSend" type="button">Stop</button><span class="muted" id="sendMsg"></span></div>
-              <div id="sendProg"></div>
-            </div>
-          </details>
-
-          <details class="sec" open><summary><span class="ico">AT</span><span><b>Auto Task</b><br><span class="muted">Kerjakan kebutuhan pet otomatis</span></span><span class="n2">7</span></summary>
-            <div class="set"><div><div class="t">Auto Task</div><div class="d">Equip pet (bukan telur) yang punya task, lalu kerjakan: pet me, lapar, haus, sleepy, dirty, toilet (pakai furnitur rumah), camping, beach party, ice skating.</div></div><input type="checkbox" class="tg" id="cTask" aria-label="Auto Task"></div>
-            <div class="set wide"><div><div class="t">Pet yang dirawat</div><div class="d">Urut prioritas. Kosong = pet mana saja yang sedang punya task.</div></div><div class="chips" id="taskPetsChips"></div><input id="taskPetsInput" list="itemNames" placeholder="Ketik nama pet lalu Enter" autocomplete="off"></div>
-            <div class="set wide"><div><div class="t">Makanan untuk lapar</div><div class="d">Urut prioritas. Kosong = makanan apa saja di tas (bukan minuman, bukan potion).</div></div><div class="chips" id="taskHungryChips"></div><input id="taskHungryInput" list="itemNames" placeholder="Ketik nama makanan lalu Enter" autocomplete="off"></div>
-            <div class="set wide"><div><div class="t">Minuman untuk haus</div><div class="d">Urut prioritas. Kosong = minuman apa saja di tas (water, tea, lemonade, dan sejenisnya).</div></div><div class="chips" id="taskThirstyChips"></div><input id="taskThirstyInput" list="itemNames" placeholder="Ketik nama minuman lalu Enter" autocomplete="off"></div>
-            <div class="set"><div><div class="t">Beli water kalau habis</div><div class="d">Untuk task haus, beli Water di toko kalau tidak ada minuman di tas.</div></div><input type="checkbox" class="tg" id="cTaskBuy" aria-label="Beli water kalau habis"></div>
-            <div class="set"><div><div class="t">Task lokasi</div><div class="d">Teleport ke area camping, pantai, atau ice skating saat pet butuh. Teleport berisiko lebih terdeteksi.</div></div><input type="checkbox" class="tg" id="cTaskLoc" aria-label="Task lokasi"></div>
-            <div class="set"><div><div class="t">Kembali setelah task lokasi</div><div class="d">Balik ke posisi sebelumnya setelah task lokasi selesai.</div></div><input type="checkbox" class="tg" id="cTaskBack" aria-label="Kembali setelah task lokasi"></div>
-          </details>
-
-          <details class="sec" open><summary><span class="ico">PP</span><span><b>Pet Pen</b><br><span class="muted">Isi pet pen otomatis untuk XP</span></span><span class="n2">4</span></summary>
-            <div class="set"><div><div class="t">Auto Pet Pen</div><div class="d">Mengisi slot pet pen yang kosong (hanya pet, tanpa telur) dan mengeluarkan pet yang sudah Full Grown, lalu menggantinya. <span id="penInfo"></span></div></div><input type="checkbox" class="tg" id="cPen" aria-label="Auto Pet Pen"></div>
-            <div class="set wide"><div><div class="t">Pet prioritas</div><div class="d">Nama pet, urut dari yang paling didahulukan. Kosong = pet apa saja yang belum Full Grown.</div></div><div class="chips" id="penPetsChips"></div><input id="penPetsInput" list="itemNames" placeholder="Ketik nama lalu Enter" autocomplete="off"></div>
-            <div class="set wide"><div><div class="t">Jangan dimasukkan</div><div class="d">Pet yang tidak boleh masuk pet pen.</div></div><div class="chips" id="penExclChips"></div><input id="penExclInput" list="itemNames" placeholder="Ketik nama lalu Enter" autocomplete="off"></div>
-            <div class="set"><div><div class="t">Maksimal slot</div><div class="d">Batas jumlah pet di pen. Kalau pen sudah penuh, bot menunggu 5 menit sebelum mencoba lagi.</div></div><input id="cPenMax" type="number" min="1" max="20" style="width:100px" inputmode="numeric" aria-label="Maksimal slot"></div>
-          </details>
-
-          <details class="sec" open><summary><span class="ico">PF</span><span><b>Performa</b><br><span class="muted">Bikin game lebih ringan</span></span><span class="n2">4</span></summary>
-            <div class="set"><div><div class="t">Reduce graphics</div><div class="d">Grafis paling rendah: tanpa bayangan, partikel, efek cahaya dan tekstur. Untuk mengembalikan perlu rejoin.</div></div><input type="checkbox" class="tg" id="cRG" aria-label="Reduce graphics"></div>
-            <div class="set"><div><div class="t">Sembunyikan aset game</div><div class="d">Map, bangunan, dekorasi dan pemain lain jadi tak terlihat (tidak dihapus, jadi kamu tidak jatuh). Untuk mengembalikan perlu rejoin.</div></div><input type="checkbox" class="tg" id="cHA" aria-label="Sembunyikan aset game"></div>
-            <div class="set"><div><div class="t">Matikan render 3D</div><div class="d">Layar jadi hitam, paling ringan. Bot tetap jalan. Bisa dinyalakan lagi dari sini kapan saja.</div></div><input type="checkbox" class="tg" id="cD3" aria-label="Matikan render 3D"></div>
-            <div class="set"><div><div class="t">FPS cap</div><div class="d">Batasi FPS (0 = tidak dibatasi). Butuh executor yang mendukung setfpscap.</div></div><input id="cFps" type="number" min="0" max="240" style="width:100px" inputmode="numeric" aria-label="FPS cap"></div>
           </details>
 
           <details class="sec"><summary><span class="ico">NT</span><span><b>Notifikasi</b><br><span class="muted">Discord webhook</span></span><span class="n2">1</span></summary>
@@ -336,19 +289,11 @@ function normList(x) {
 }
 function normCfg(c) {
   c = c || {};
-  const aat = c.AutoAcceptTrade || {};
-  let wl = aat.Whitelist;
-  wl = Array.isArray(wl) ? wl : (typeof wl === 'string' ? wl.split(/[,\s]+/) : (wl ? Object.values(wl) : []));
   return {
     YOU: normList(c.YOU).map(r => ({ Name: r.Name || r.name || '', Amount: +r.Amount || 1, Version: r.Version || 'Regular', Potion: r.Potion || 'None' })),
     THEM: normList(c.THEM).map(r => isOffer(r.Name) ? { Name: 'Open Offer' } : ({ Name: r.Name || '', Amount: +r.Amount || 1, Version: r.Version || 'Any', Potion: r.Potion || 'Any' })),
-    AutoAccept: c.AutoAccept !== false, Paused: c.Paused === true, Webhook: c.Webhook || '',
-    ReduceGraphics: !!c.ReduceGraphics, HideAssets: !!c.HideAssets, Disable3D: !!c.Disable3D, FpsCap: Math.max(0, +c.FpsCap || 0),
-    AutoTask: (t => ({ Enabled: !!t.Enabled, Pets: normList(t.Pets).map(String), FoodHungry: normList(t.FoodHungry).map(String),
-      FoodThirsty: normList(t.FoodThirsty).map(String), Locations: t.Locations !== false, ReturnAfter: !!t.ReturnAfter, BuyWater: t.BuyWater !== false }))(c.AutoTask || {}),
-    AutoPetPen: (p => ({ Enabled: !!p.Enabled, Pets: normList(p.Pets).map(String), Exclude: normList(p.Exclude).map(String),
-      MaxSlots: Math.max(1, +p.MaxSlots || 8) }))(c.AutoPetPen || {}),
-    AutoAcceptTrade: { Enabled: !!aat.Enabled, Whitelist: wl.filter(Boolean) }
+    AutoAccept: c.AutoAccept !== false, Paused: c.Paused === true,
+    Webhook: c.Webhook || ''
   };
 }
 
@@ -422,9 +367,6 @@ function renderState() {
   renderInv();
   const log = normList(st.log);
   $('logBox').innerHTML = log.length ? log.slice().reverse().map(l => `<div class="${String(l).includes(' ! ') ? 'w' : ''}">${esc(l)}</div>`).join('') : '<div class="muted">Belum ada log.</div>';
-  if (st.send && st.send.status) $('sendMsg').textContent = 'Status: ' + st.send.status;
-  renderProgress(st.send);
-  $('penInfo').textContent = st.penCount != null ? `Sekarang ada ${st.penCount} pet di pen.` : '';
   if (!S.cfgLoaded && st.config && !S.cfg) { S.cfg = normCfg(st.config); renderCfg(); $('cfgMsg').textContent = 'Menampilkan setting yang sedang dipakai bot.'; }
 }
 const AGES = ['NB','JR','PT','TN','PoT','FG'];
@@ -547,12 +489,12 @@ $('invGrid').addEventListener('click', e => {
 });
 
 /* ---------- config ---------- */
-S.mode = 'one'; S.mass = new Set(); S.targets = [];
+S.mode = 'one'; S.mass = new Set();
 function rowHtml(list, r, i) {
   if (list === 'THEM' && isOffer(r.Name)) return `<div class="irow offer"><input value="Open Offer (item bebas dari pembeli)" disabled aria-label="Open Offer"><button class="x" type="button" data-del="${list}:${i}" aria-label="Hapus">×</button></div>`;
   const sel = (arr, val, f) => `<select class="${f === 'Version' ? 'v' : 'p'}" data-f="${list}:${i}:${f}" aria-label="${f}">${arr.map(o => `<option${o === val ? ' selected' : ''}>${o}</option>`).join('')}</select>`;
   return `<div class="irow"><input class="nm" list="itemNames" value="${esc(r.Name)}" placeholder="Nama item" data-f="${list}:${i}:Name" aria-label="Nama item">
-    <input class="am" type="number" min="1" max="${list === 'SEND' ? 100000 : 18}" value="${esc(r.Amount)}" data-f="${list}:${i}:Amount" aria-label="${list === 'SEND' ? 'Total per akun' : 'Jumlah'}" title="${list === 'SEND' ? 'Total per akun tujuan' : 'Jumlah'}" inputmode="numeric">
+    <input class="am" type="number" min="1" max="18" value="${esc(r.Amount)}" data-f="${list}:${i}:Amount" aria-label="Jumlah" inputmode="numeric">
     ${sel(VERS, r.Version, 'Version')}${sel(POTS, r.Potion, 'Potion')}
     <button class="x xx" type="button" data-del="${list}:${i}" aria-label="Hapus">×</button></div>`;
 }
@@ -562,23 +504,7 @@ function renderCfg() {
   $('cActive').checked = !c.Paused; $('cAuto').checked = c.AutoAccept;
   $('youRows').innerHTML = c.YOU.map((r, i) => rowHtml('YOU', r, i)).join('') || '<p class="muted">Belum ada item.</p>';
   $('themRows').innerHTML = c.THEM.map((r, i) => rowHtml('THEM', r, i)).join('') || '<p class="muted">Belum ada item.</p>';
-  $('cAAT').checked = c.AutoAcceptTrade.Enabled;
-  $('wlChips').innerHTML = c.AutoAcceptTrade.Whitelist.map((n, i) => `<span class="chip">${esc(n)}<button type="button" data-wl="${i}" aria-label="Hapus ${esc(n)}">×</button></span>`).join('') || '<span class="muted">Siapa saja</span>';
   $('cHook').value = c.Webhook || '';
-  const pen = c.AutoPetPen;
-  $('cPen').checked = pen.Enabled; $('cPenMax').value = pen.MaxSlots;
-  const chipList = (arr, key) => arr.map((n, i) => `<span class="chip">${esc(n)}<button type="button" data-chipdel="${key}:${i}" aria-label="Hapus ${esc(n)}">×</button></span>`).join('');
-  $('penPetsChips').innerHTML = chipList(pen.Pets, 'AutoPetPen.Pets') || '<span class="muted">Pet apa saja</span>';
-  $('penExclChips').innerHTML = chipList(pen.Exclude, 'AutoPetPen.Exclude') || '<span class="muted">Tidak ada</span>';
-  const tk = c.AutoTask;
-  $('cTask').checked = tk.Enabled; $('cTaskLoc').checked = tk.Locations; $('cTaskBack').checked = tk.ReturnAfter; $('cTaskBuy').checked = tk.BuyWater;
-  $('taskPetsChips').innerHTML = chipList(tk.Pets, 'AutoTask.Pets') || '<span class="muted">Pet mana saja</span>';
-  $('taskHungryChips').innerHTML = chipList(tk.FoodHungry, 'AutoTask.FoodHungry') || '<span class="muted">Otomatis</span>';
-  $('taskThirstyChips').innerHTML = chipList(tk.FoodThirsty, 'AutoTask.FoodThirsty') || '<span class="muted">Otomatis</span>';
-  $('cRG').checked = c.ReduceGraphics; $('cHA').checked = c.HideAssets; $('cD3').checked = c.Disable3D; $('cFps').value = c.FpsCap || 0;
-  $('sendRows').innerHTML = S.send.map((r, i) => rowHtml('SEND', r, i)).join('') || '<p class="muted">Belum ada item.</p>';
-  $('tgChips').innerHTML = S.targets.map((n, i) => `<span class="chip">${esc(n)}<button type="button" data-tg="${i}" aria-label="Hapus ${esc(n)}">×</button></span>`).join('') || '<span class="muted">Belum ada akun tujuan</span>';
-  renderPlan();
   filterSettings();
 }
 function renderCfgHead() {
@@ -587,7 +513,6 @@ function renderCfgHead() {
   const on = !mass && S.acct && online(S.index[S.acct]);
   $('cfgBadge').textContent = mass ? 'Mass' : (on ? 'Aktif' : 'Tidak aktif');
   $('cfgBadge').className = 'badge' + (on ? ' on' : '');
-  $('sendSet').hidden = mass;
   $('massAllWrap').hidden = !mass;
 }
 function renderCfgAccts() {
@@ -629,7 +554,6 @@ function filterSettings() {
   document.querySelectorAll('.sec').forEach(sec => {
     let any = false;
     sec.querySelectorAll('.set').forEach(st => {
-      if (st.id === 'sendSet' && S.mode === 'mass') return;
       const hit = !q || st.textContent.toLowerCase().includes(q);
       st.style.display = hit ? '' : 'none'; if (hit) any = true;
     });
@@ -639,12 +563,11 @@ function filterSettings() {
 }
 $('setSearch').oninput = filterSettings;
 
-const listOf = l => l === 'SEND' ? S.send : ensureCfg()[l];
+const listOf = l => ensureCfg()[l];
 document.addEventListener('input', e => {
   const f = e.target.dataset && e.target.dataset.f; if (!f) return;
   const [l, i, k] = f.split(':'); const row = listOf(l)[+i]; if (!row) return;
-  row[k] = k === 'Amount' ? Math.max(1, Math.min(l === 'SEND' ? 100000 : 18, parseInt(e.target.value) || 1)) : e.target.value;
-  if (l === 'SEND') renderPlan();
+  row[k] = k === 'Amount' ? Math.max(1, Math.min(18, parseInt(e.target.value) || 1)) : e.target.value;
 });
 document.addEventListener('change', e => { if (e.target.dataset && e.target.dataset.f) e.target.dispatchEvent(new Event('input', { bubbles: true })); });
 document.addEventListener('click', e => {
@@ -653,46 +576,11 @@ document.addEventListener('click', e => {
   const a = e.target.closest('[data-add]');
   if (a) { const l = a.dataset.add;
     listOf(l).push({ Name: '', Amount: 1, Version: l === 'THEM' ? 'Any' : 'Regular', Potion: l === 'THEM' ? 'Any' : 'None' }); renderCfg(); return; }
-  const w = e.target.closest('[data-wl]');
-  if (w) { ensureCfg().AutoAcceptTrade.Whitelist.splice(+w.dataset.wl, 1); renderCfg(); }
 });
 $('addOffer').onclick = () => { ensureCfg().THEM.push({ Name: 'Open Offer' }); renderCfg(); };
 $('cActive').onchange = e => { ensureCfg().Paused = !e.target.checked; };
 $('cAuto').onchange = e => { ensureCfg().AutoAccept = e.target.checked; };
-$('cAAT').onchange = e => { ensureCfg().AutoAcceptTrade.Enabled = e.target.checked; };
 $('cHook').oninput = e => { ensureCfg().Webhook = e.target.value.trim(); };
-$('cRG').onchange = e => { ensureCfg().ReduceGraphics = e.target.checked; };
-$('cPen').onchange = e => { ensureCfg().AutoPetPen.Enabled = e.target.checked; };
-$('cPenMax').oninput = e => { ensureCfg().AutoPetPen.MaxSlots = Math.max(1, Math.min(20, parseInt(e.target.value) || 8)); };
-$('cTask').onchange = e => { ensureCfg().AutoTask.Enabled = e.target.checked; };
-$('cTaskLoc').onchange = e => { ensureCfg().AutoTask.Locations = e.target.checked; };
-$('cTaskBack').onchange = e => { ensureCfg().AutoTask.ReturnAfter = e.target.checked; };
-$('cTaskBuy').onchange = e => { ensureCfg().AutoTask.BuyWater = e.target.checked; };
-const chipArr = path => { const [g, k] = path.split('.'); return ensureCfg()[g][k]; };
-[['penPetsInput', 'AutoPetPen.Pets'], ['penExclInput', 'AutoPetPen.Exclude'], ['taskPetsInput', 'AutoTask.Pets'],
- ['taskHungryInput', 'AutoTask.FoodHungry'], ['taskThirstyInput', 'AutoTask.FoodThirsty']].forEach(([id, key]) => {
-  $(id).addEventListener('keydown', e => {
-    if (e.key !== 'Enter') return; e.preventDefault();
-    const v = e.target.value.trim(); if (!v) return;
-    const arr = chipArr(key);
-    v.split(',').map(x => x.trim()).filter(Boolean).forEach(n => { if (!arr.some(x => x.toLowerCase() === n.toLowerCase())) arr.push(n); });
-    e.target.value = ''; renderCfg();
-  });
-});
-document.addEventListener('click', e => {
-  const b = e.target.closest('[data-chipdel]'); if (!b) return;
-  const [key, i] = b.dataset.chipdel.split(':'); chipArr(key).splice(+i, 1); renderCfg();
-});
-$('cHA').onchange = e => { ensureCfg().HideAssets = e.target.checked; };
-$('cD3').onchange = e => { ensureCfg().Disable3D = e.target.checked; };
-$('cFps').oninput = e => { ensureCfg().FpsCap = Math.max(0, Math.min(240, parseInt(e.target.value) || 0)); };
-$('wlInput').addEventListener('keydown', e => {
-  if (e.key !== 'Enter') return; e.preventDefault();
-  const v = e.target.value.trim(); if (!v) return;
-  const wl = ensureCfg().AutoAcceptTrade.Whitelist;
-  v.split(/[,\s]+/).filter(Boolean).forEach(n => { if (!wl.some(x => x.toLowerCase() === n.toLowerCase())) wl.push(n); });
-  e.target.value = ''; renderCfg();
-});
 
 async function loadCfg() {
   if (!S.acct || !S.key) return;
@@ -709,9 +597,7 @@ $('reloadCfg').onclick = () => { S.cfg = null; S.cfgLoaded = false; loadCfg(); }
 function cleanRows(list) { return list.filter(r => String(r.Name || '').trim()).map(r => isOffer(r.Name) ? { Name: 'Open Offer' } : { Name: r.Name.trim(), Amount: +r.Amount || 1, Version: r.Version, Potion: r.Potion }); }
 function buildBody(c) {
   const body = { YOU: cleanRows(c.YOU), THEM: cleanRows(c.THEM), AutoAccept: c.AutoAccept, Paused: c.Paused,
-    AutoAcceptTrade: { Enabled: c.AutoAcceptTrade.Enabled, Whitelist: c.AutoAcceptTrade.Whitelist },
-    Webhook: c.Webhook || '', ReduceGraphics: c.ReduceGraphics, HideAssets: c.HideAssets, Disable3D: c.Disable3D, FpsCap: c.FpsCap || 0,
-    AutoPetPen: c.AutoPetPen, AutoTask: c.AutoTask };
+    Webhook: c.Webhook || '' };
   if (!body.YOU.length || !body.THEM.length) return 'YOU dan THEM minimal berisi satu item.';
   if (body.YOU.reduce((a, r) => a + r.Amount, 0) > 18) return 'Total item YOU maksimal 18.';
   return body;
@@ -729,9 +615,9 @@ const rowsTxt = rows => normList(rows).map(r => isOffer(r.Name) ? 'Open Offer' :
 function renderTemplates() {
   const list = Object.entries(S.templates || {}).filter(([, t]) => t && t.config).sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
   $('tplList').innerHTML = list.length ? list.map(([id, t]) => {
-    const c = t.config, perf = [c.ReduceGraphics && 'Reduce', c.HideAssets && 'Hide aset', c.Disable3D && 'No 3D', c.FpsCap ? c.FpsCap + ' FPS' : '', c.AutoPetPen && c.AutoPetPen.Enabled ? 'Pet pen' : '', c.AutoTask && c.AutoTask.Enabled ? 'Auto task' : ''].filter(Boolean).join(' · ');
+    const c = t.config;
     return `<div class="tpl"><div><b>${esc(t.name)}</b>
-      <div class="sum">YOU: ${esc(rowsTxt(c.YOU))}<br>THEM: ${esc(rowsTxt(c.THEM))}${c.Paused ? '<br>Trade Hub dijeda' : ''}${c.AutoAcceptTrade && c.AutoAcceptTrade.Enabled ? '<br>Auto accept trade aktif' : ''}${perf ? '<br>Performa: ' + esc(perf) : ''}</div></div>
+      <div class="sum">YOU: ${esc(rowsTxt(c.YOU))}<br>THEM: ${esc(rowsTxt(c.THEM))}${c.Paused ? '<br>Trade Hub dijeda' : ''}${c.AutoAccept === false ? '<br>Auto accept mati' : ''}</div></div>
       <div class="row"><button class="btn sm pri" type="button" data-tapply="${esc(id)}">Terapkan</button><button class="btn sm" type="button" data-tload="${esc(id)}">Muat</button>
       <button class="btn sm ${S.tplArmed === id ? 'warn' : ''}" type="button" data-tdel="${esc(id)}">${S.tplArmed === id ? 'Yakin hapus?' : 'Hapus'}</button></div></div>`;
   }).join('') : '<p class="muted" style="margin:0;font-size:13px">Belum ada template.</p>';
@@ -793,54 +679,6 @@ async function applyCfg() {
 }
 $('saveCfg').onclick = applyCfg;
 document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && S.tab === 'cfg') { e.preventDefault(); applyCfg(); } });
-
-function renderPlan() {
-  const per = Math.max(1, Math.min(18, parseInt($('sPer').value) || 18));
-  const tot = cleanRows(S.send).reduce((a, r) => a + r.Amount, 0), n = S.targets.length;
-  const trades = Math.ceil(tot / per);
-  $('sendPlan').textContent = tot && n
-    ? `Rencana: ${tot} item × ${n} akun = ${tot * n} item, sekitar ${trades} trade per akun (${trades * n} trade total). Perkiraan ±${Math.round(trades * n * (25 + (+$('sCool').value || 10)) / 60)} menit.`
-    : 'Isi akun tujuan dan item untuk melihat rencana.';
-}
-$('sPer').oninput = renderPlan; $('sCool').oninput = renderPlan;
-function addTargets(text) {
-  text.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean).forEach(n => {
-    if (!S.targets.some(x => x.toLowerCase() === n.toLowerCase())) S.targets.push(n);
-  });
-  renderCfg();
-}
-$('tgInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addTargets(e.target.value); e.target.value = ''; } });
-$('tgInput').addEventListener('paste', e => {
-  const t = (e.clipboardData || window.clipboardData).getData('text');
-  if (/[\s,;]/.test(t.trim())) { e.preventDefault(); addTargets(t); }
-});
-$('tgChips').addEventListener('click', e => { const b = e.target.closest('[data-tg]'); if (b) { S.targets.splice(+b.dataset.tg, 1); renderCfg(); } });
-
-$('doSend').onclick = async () => {
-  if ($('tgInput').value.trim()) { addTargets($('tgInput').value); $('tgInput').value = ''; }
-  const items = cleanRows(S.send).filter(r => !isOffer(r.Name));
-  if (!S.acct || !S.targets.length || !items.length) { $('sendMsg').textContent = 'Isi minimal satu akun tujuan dan satu item.'; return; }
-  if (S.targets.some(t => t.toLowerCase() === S.acct.toLowerCase())) { $('sendMsg').textContent = 'Akun tujuan tidak boleh sama dengan akun pengirim.'; return; }
-  const cmd = { id: Date.now(), Targets: S.targets.slice(), Items: items,
-    PerTrade: Math.max(1, Math.min(18, parseInt($('sPer').value) || 18)),
-    Cooldown: Math.max(3, parseInt($('sCool').value) || 10), WaitAfterRequest: 8 };
-  $('sendMsg').textContent = 'Mengirim perintah…';
-  try { await api(`/bots/${encodeURIComponent(S.acct)}/commands/send`, 'PUT', cmd); $('sendMsg').textContent = 'Perintah terkirim, menunggu bot…'; }
-  catch (e) { $('sendMsg').textContent = 'Gagal: ' + e.message; }
-};
-$('stopSend').onclick = async () => {
-  if (!S.acct) return;
-  try { await api(`/bots/${encodeURIComponent(S.acct)}/commands/stop`, 'PUT', { id: Date.now() }); $('sendMsg').textContent = 'Perintah stop terkirim. Trade yang sedang berjalan diselesaikan dulu.'; }
-  catch (e) { $('sendMsg').textContent = 'Gagal: ' + e.message; }
-};
-function renderProgress(send) {
-  const pr = send && send.progress;
-  if (!pr || typeof pr !== 'object') { $('sendProg').innerHTML = ''; return; }
-  $('sendProg').innerHTML = '<div class="prog">' + Object.entries(pr).map(([n, p]) => {
-    const pct = p.total ? Math.min(100, Math.round(100 * (p.sent || 0) / p.total)) : 0;
-    return `<div class="pg"><b>${esc(n)}</b><span class="muted">${esc(p.sent || 0)}/${esc(p.total || 0)} · ${esc(p.state || '')}</span><div class="bar"><i style="width:${pct}%"></i></div></div>`;
-  }).join('') + '</div>';
-}
 
 /* ---------- polling ---------- */
 let busy = false;
