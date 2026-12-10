@@ -1238,13 +1238,19 @@ do
             return list
         end
 
+        local commitRemote = API:FindFirstChild("IdleProgressionAPI/CommitAllProgression")
         task.spawn(function()
-            local nextAddAt = 0
+            local nextAddAt, nextCommitAt = 0, 0
             while alive() do
                 local P = Cfg.AutoPetPen
                 if type(P) == "table" and P.Enabled and addPetRemote and removePetRemote then
                     pcall(function()
                         local pets = ((ClientData.get_data()[me] or {}).inventory or {}).pets or {}
+                        -- ambil XP dari pet pen secara berkala
+                        if commitRemote and tick() >= nextCommitAt then
+                            nextCommitAt = tick() + 300
+                            commitRemote:FireServer(true)
+                        end
                         -- keluarkan pet yang sudah full grown
                         for uid in pairs((penActive())) do
                             local it = pets[uid]
@@ -1280,6 +1286,223 @@ do
                     end)
                 end
                 task.wait(math.max(10, tonumber(type(P) == "table" and P.Interval) or 30))
+            end
+        end)
+    end
+
+
+    -- AUTO TASK ---------------------------------------------------
+    do
+        local R = function(n) return API:FindFirstChild(n) end
+        local equipR, unequipR = R("ToolAPI/Equip"), R("ToolAPI/Unequip")
+        local useToolR = R("ToolAPI/ServerUseTool")
+        local createObjR = R("PetObjectAPI/CreatePetObject")
+        local grabR = R("PetObjectAPI/GrabPetObject")
+        local consumeR = R("PetAPI/ConsumeFoodObject")
+        local petMeR = R("AilmentsAPI/ProgressPetMeAilment")
+        local EQUIP_OPTS = { equip_as_last = false, use_sound_delay = true }
+
+        local LOCATIONS = {
+            camping = Vector3.new(-388.3, 27.4, -1511.1),
+            beach_party = Vector3.new(-552.7, 29.8, -1459.0),
+            ice_skating = Vector3.new(-267.1, 27.4, -1662.3),
+        }
+        local DRINKS = { "water", "tea", "lemonade", "milk", "juice", "soda", "smoothie", "coffee", "hot cocoa", "cocoa" }
+
+        local function data() return ClientData.get_data()[me] or {} end
+        local function nameOf(cat, id)
+            local db = ItemDB[cat] and ItemDB[cat][id]
+            return tostring(db and db.name or id)
+        end
+        local function ailmentsOf(uid)
+            local list = {}
+            local a = ((data().ailments_manager or {}).ailments or {})[uid]
+            if type(a) == "table" then
+                for key, v in pairs(a) do
+                    list[#list + 1] = type(v) == "table" and tostring(v.kind or key) or tostring(key)
+                end
+            end
+            return list
+        end
+        local function hasAilment(uid, kind)
+            for _, k in ipairs(ailmentsOf(uid)) do if k == kind then return true end end
+            return false
+        end
+        local function equippedPetUid()
+            local em = (data().equip_manager or {}).pets or {}
+            for k, v in pairs(em) do
+                if type(v) == "table" then
+                    local u = v.unique or v.unique_id or v.id
+                    if u then return u end
+                elseif type(v) == "string" then return v
+                elseif type(k) == "string" and k:find("^%d+_") then return k end
+            end
+            return nil
+        end
+        local function isEggName(n) return n:lower():find("egg") ~= nil end
+        local function isDrink(n)
+            n = n:lower()
+            for _, d in ipairs(DRINKS) do if n:find(d, 1, true) then return true end end
+            return false
+        end
+
+        local SUPPORTED = { pet_me = true, hungry = true, thirsty = true, camping = true, beach_party = true, ice_skating = true }
+
+        local function pickPet(T)
+            local pets = (data().inventory or {}).pets or {}
+            local skip = listedUids()
+            local wants, hasWants = {}, false
+            for i, n in ipairs(listToArray(T.Pets)) do wants[tostring(n):lower()] = i; hasWants = true end
+            local best, bestScore
+            for uid, it in pairs(pets) do
+                if type(it) == "table" and not skip[uid] then
+                    local nm = nameOf("pets", it.id)
+                    local low = nm:lower()
+                    if not isEggName(nm) and (not hasWants or wants[low]) then
+                        local doable = 0
+                        for _, k in ipairs(ailmentsOf(uid)) do if SUPPORTED[k] then doable = doable + 1 end end
+                        local score = doable * 100 - (wants[low] or 50)
+                        if not bestScore or score > bestScore then best, bestScore = uid, score end
+                    end
+                end
+            end
+            return best
+        end
+
+        local function findPetModel(uid)
+            local pets = (data().inventory or {}).pets or {}
+            local it = pets[uid]
+            if not it then return nil end
+            local nm = nameOf("pets", it.id)
+            for _, w in pairs(data().pet_char_wrappers or {}) do
+                if type(w) == "table" and (w.pet_unique == uid or w.unique == uid) and typeof(w.char) == "Instance" then
+                    return w.char
+                end
+            end
+            local folder = workspace:FindFirstChild("Pets")
+            if folder then
+                local m = folder:FindFirstChild(nm)
+                if m then return m end
+            end
+            return nil
+        end
+
+        local function feed(petUid, kind, T)
+            local foods = (data().inventory or {}).food or {}
+            local listName = kind == "thirsty" and T.FoodThirsty or T.FoodHungry
+            local prefs = {}
+            for i, n in ipairs(listToArray(listName)) do prefs[tostring(n):lower()] = i end
+            local hasPrefs = next(prefs) ~= nil
+            local pick, pickPri
+            for fuid, it in pairs(foods) do
+                if type(it) == "table" then
+                    local nm = nameOf("food", it.id)
+                    local low = nm:lower()
+                    if not low:find("potion") then
+                        local ok
+                        if hasPrefs then ok = prefs[low] ~= nil
+                        else ok = (kind == "thirsty") == isDrink(nm) end
+                        if ok then
+                            local pri = prefs[low] or 99
+                            if not pickPri or pri < pickPri then pick, pickPri = fuid, pri end
+                        end
+                    end
+                end
+            end
+            if not pick then
+                print("[AutoTask] tidak ada makanan/minuman untuk", kind)
+                return false
+            end
+            pcall(function() equipR:InvokeServer(pick, EQUIP_OPTS) end)
+            task.wait(0.8)
+            pcall(function() useToolR:InvokeServer(pick, "START") end)
+            task.wait(0.5)
+            local obj
+            local conn = workspace.DescendantAdded:Connect(function(d)
+                if not obj and (d:IsA("Model") or d:IsA("BasePart")) and d.Name ~= "" then
+                    task.defer(function() if not obj and d.Parent then obj = d end end)
+                end
+            end)
+            local ok, res = pcall(function()
+                return createObjR:InvokeServer("__Enum_PetObjectCreatorType_2",
+                    { additional_consume_uniques = {}, pet_unique = petUid, unique_id = pick })
+            end)
+            if ok and typeof(res) == "Instance" then obj = res end
+            task.wait(1)
+            conn:Disconnect()
+            pcall(function() unequipR:InvokeServer(pick) end)
+            if not obj then
+                print("[AutoTask] objek makanan tidak ditemukan (hasil:", tostring(res), ")")
+                return false
+            end
+            local petModel = findPetModel(petUid)
+            if petModel and grabR then pcall(function() grabR:FireServer(petModel, obj) end) end
+            task.wait(1.5)
+            pcall(function() consumeR:FireServer(obj, petUid) end)
+            print("[AutoTask]", kind, "-> memberi", tostring(obj.Name))
+            return true
+        end
+
+        local function goTo(petUid, kind)
+            local pos = LOCATIONS[kind]
+            local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if not pos or not hrp then return false end
+            local back = hrp.CFrame
+            hrp.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
+            print("[AutoTask]", kind, "-> pergi ke lokasi")
+            local t = 0
+            while alive() and t < 60 and hasAilment(petUid, kind) do task.wait(2); t = t + 2 end
+            if Cfg.AutoTask and Cfg.AutoTask.ReturnAfter and hrp.Parent then hrp.CFrame = back end
+            return not hasAilment(petUid, kind)
+        end
+
+        task.spawn(function()
+            while alive() do
+                local T = Cfg.AutoTask
+                if type(T) == "table" and T.Enabled and equipR then
+                    pcall(function()
+                        local cur = equippedPetUid()
+                        local curOk = false
+                        if cur then
+                            local it = ((data().inventory or {}).pets or {})[cur]
+                            curOk = it and not isEggName(nameOf("pets", it.id))
+                        end
+                        local doable = {}
+                        if curOk then
+                            for _, k in ipairs(ailmentsOf(cur)) do if SUPPORTED[k] then doable[#doable + 1] = k end end
+                        end
+                        if not curOk or #doable == 0 then
+                            local nxt = pickPet(T)
+                            if nxt and nxt ~= cur then
+                                if cur then pcall(function() unequipR:InvokeServer(cur, EQUIP_OPTS) end) task.wait(1) end
+                                pcall(function() equipR:InvokeServer(nxt, EQUIP_OPTS) end)
+                                print("[AutoTask] equip pet:", nameOf("pets", (((data().inventory or {}).pets or {})[nxt] or {}).id))
+                                task.wait(3)
+                                cur = nxt
+                                doable = {}
+                                for _, k in ipairs(ailmentsOf(cur)) do if SUPPORTED[k] then doable[#doable + 1] = k end end
+                            end
+                        end
+                        for _, kind in ipairs(doable) do
+                            if not alive() or not (Cfg.AutoTask and Cfg.AutoTask.Enabled) then break end
+                            if kind == "pet_me" and petMeR then
+                                for _ = 1, 6 do
+                                    if not hasAilment(cur, "pet_me") then break end
+                                    petMeR:FireServer(cur)
+                                    task.wait(1)
+                                end
+                                print("[AutoTask] pet_me selesai")
+                            elseif kind == "hungry" or kind == "thirsty" then
+                                feed(cur, kind, T)
+                                task.wait(4)
+                            elseif LOCATIONS[kind] and T.Locations ~= false then
+                                goTo(cur, kind)
+                            end
+                            task.wait(1)
+                        end
+                    end)
+                end
+                task.wait(5)
             end
         end)
     end
@@ -1420,6 +1643,7 @@ do
                     Disable3D = Cfg.Disable3D == true,
                     FpsCap = tonumber(Cfg.FpsCap) or 0,
                     AutoPetPen = Cfg.AutoPetPen or { Enabled = false },
+                    AutoTask = Cfg.AutoTask or { Enabled = false },
                 }
             end
 
@@ -1437,7 +1661,7 @@ do
                     local okg, conf = call("GET", "/bots/" .. me .. "/config")
                     if okg and type(conf) == "table" and conf.rev ~= nil and conf.rev ~= lastRev then
                         lastRev = conf.rev
-                        for _, k in ipairs({ "YOU", "THEM", "AutoAccept", "Paused", "AutoAcceptTrade", "Webhook", "ReduceGraphics", "HideAssets", "Disable3D", "FpsCap", "AutoPetPen" }) do
+                        for _, k in ipairs({ "YOU", "THEM", "AutoAccept", "Paused", "AutoAcceptTrade", "Webhook", "ReduceGraphics", "HideAssets", "Disable3D", "FpsCap", "AutoPetPen", "AutoTask" }) do
                             if conf[k] ~= nil then Cfg[k] = conf[k] end
                         end
                         pcall(applyPerf)

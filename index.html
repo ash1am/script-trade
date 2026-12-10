@@ -260,6 +260,15 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
             </div>
           </details>
 
+          <details class="sec" open><summary><span class="ico">AT</span><span><b>Auto Task</b><br><span class="muted">Kerjakan kebutuhan pet otomatis</span></span><span class="n2">6</span></summary>
+            <div class="set"><div><div class="t">Auto Task</div><div class="d">Equip pet (bukan telur) yang punya task, lalu kerjakan: pet me, lapar, haus, camping, beach party, ice skating. Sleepy dan dirty menyusul.</div></div><input type="checkbox" class="tg" id="cTask" aria-label="Auto Task"></div>
+            <div class="set wide"><div><div class="t">Pet yang dirawat</div><div class="d">Urut prioritas. Kosong = pet mana saja yang sedang punya task.</div></div><div class="chips" id="taskPetsChips"></div><input id="taskPetsInput" list="itemNames" placeholder="Ketik nama pet lalu Enter" autocomplete="off"></div>
+            <div class="set wide"><div><div class="t">Makanan untuk lapar</div><div class="d">Urut prioritas. Kosong = makanan apa saja di tas (bukan minuman, bukan potion).</div></div><div class="chips" id="taskHungryChips"></div><input id="taskHungryInput" list="itemNames" placeholder="Ketik nama makanan lalu Enter" autocomplete="off"></div>
+            <div class="set wide"><div><div class="t">Minuman untuk haus</div><div class="d">Urut prioritas. Kosong = minuman apa saja di tas (water, tea, lemonade, dan sejenisnya).</div></div><div class="chips" id="taskThirstyChips"></div><input id="taskThirstyInput" list="itemNames" placeholder="Ketik nama minuman lalu Enter" autocomplete="off"></div>
+            <div class="set"><div><div class="t">Task lokasi</div><div class="d">Teleport ke area camping, pantai, atau ice skating saat pet butuh. Teleport berisiko lebih terdeteksi.</div></div><input type="checkbox" class="tg" id="cTaskLoc" aria-label="Task lokasi"></div>
+            <div class="set"><div><div class="t">Kembali setelah task lokasi</div><div class="d">Balik ke posisi sebelumnya setelah task lokasi selesai.</div></div><input type="checkbox" class="tg" id="cTaskBack" aria-label="Kembali setelah task lokasi"></div>
+          </details>
+
           <details class="sec" open><summary><span class="ico">PP</span><span><b>Pet Pen</b><br><span class="muted">Isi pet pen otomatis untuk XP</span></span><span class="n2">4</span></summary>
             <div class="set"><div><div class="t">Auto Pet Pen</div><div class="d">Mengisi slot pet pen yang kosong (hanya pet, tanpa telur) dan mengeluarkan pet yang sudah Full Grown, lalu menggantinya. <span id="penInfo"></span></div></div><input type="checkbox" class="tg" id="cPen" aria-label="Auto Pet Pen"></div>
             <div class="set wide"><div><div class="t">Pet prioritas</div><div class="d">Nama pet, urut dari yang paling didahulukan. Kosong = pet apa saja yang belum Full Grown.</div></div><div class="chips" id="penPetsChips"></div><input id="penPetsInput" list="itemNames" placeholder="Ketik nama lalu Enter" autocomplete="off"></div>
@@ -334,6 +343,8 @@ function normCfg(c) {
     THEM: normList(c.THEM).map(r => isOffer(r.Name) ? { Name: 'Open Offer' } : ({ Name: r.Name || '', Amount: +r.Amount || 1, Version: r.Version || 'Any', Potion: r.Potion || 'Any' })),
     AutoAccept: c.AutoAccept !== false, Paused: c.Paused === true, Webhook: c.Webhook || '',
     ReduceGraphics: !!c.ReduceGraphics, HideAssets: !!c.HideAssets, Disable3D: !!c.Disable3D, FpsCap: Math.max(0, +c.FpsCap || 0),
+    AutoTask: (t => ({ Enabled: !!t.Enabled, Pets: normList(t.Pets).map(String), FoodHungry: normList(t.FoodHungry).map(String),
+      FoodThirsty: normList(t.FoodThirsty).map(String), Locations: t.Locations !== false, ReturnAfter: !!t.ReturnAfter }))(c.AutoTask || {}),
     AutoPetPen: (p => ({ Enabled: !!p.Enabled, Pets: normList(p.Pets).map(String), Exclude: normList(p.Exclude).map(String),
       MaxSlots: Math.max(1, +p.MaxSlots || 8) }))(c.AutoPetPen || {}),
     AutoAcceptTrade: { Enabled: !!aat.Enabled, Whitelist: wl.filter(Boolean) }
@@ -556,8 +567,13 @@ function renderCfg() {
   const pen = c.AutoPetPen;
   $('cPen').checked = pen.Enabled; $('cPenMax').value = pen.MaxSlots;
   const chipList = (arr, key) => arr.map((n, i) => `<span class="chip">${esc(n)}<button type="button" data-chipdel="${key}:${i}" aria-label="Hapus ${esc(n)}">×</button></span>`).join('');
-  $('penPetsChips').innerHTML = chipList(pen.Pets, 'Pets') || '<span class="muted">Pet apa saja</span>';
-  $('penExclChips').innerHTML = chipList(pen.Exclude, 'Exclude') || '<span class="muted">Tidak ada</span>';
+  $('penPetsChips').innerHTML = chipList(pen.Pets, 'AutoPetPen.Pets') || '<span class="muted">Pet apa saja</span>';
+  $('penExclChips').innerHTML = chipList(pen.Exclude, 'AutoPetPen.Exclude') || '<span class="muted">Tidak ada</span>';
+  const tk = c.AutoTask;
+  $('cTask').checked = tk.Enabled; $('cTaskLoc').checked = tk.Locations; $('cTaskBack').checked = tk.ReturnAfter;
+  $('taskPetsChips').innerHTML = chipList(tk.Pets, 'AutoTask.Pets') || '<span class="muted">Pet mana saja</span>';
+  $('taskHungryChips').innerHTML = chipList(tk.FoodHungry, 'AutoTask.FoodHungry') || '<span class="muted">Otomatis</span>';
+  $('taskThirstyChips').innerHTML = chipList(tk.FoodThirsty, 'AutoTask.FoodThirsty') || '<span class="muted">Otomatis</span>';
   $('cRG').checked = c.ReduceGraphics; $('cHA').checked = c.HideAssets; $('cD3').checked = c.Disable3D; $('cFps').value = c.FpsCap || 0;
   $('sendRows').innerHTML = S.send.map((r, i) => rowHtml('SEND', r, i)).join('') || '<p class="muted">Belum ada item.</p>';
   $('tgChips').innerHTML = S.targets.map((n, i) => `<span class="chip">${esc(n)}<button type="button" data-tg="${i}" aria-label="Hapus ${esc(n)}">×</button></span>`).join('') || '<span class="muted">Belum ada akun tujuan</span>';
@@ -647,18 +663,23 @@ $('cHook').oninput = e => { ensureCfg().Webhook = e.target.value.trim(); };
 $('cRG').onchange = e => { ensureCfg().ReduceGraphics = e.target.checked; };
 $('cPen').onchange = e => { ensureCfg().AutoPetPen.Enabled = e.target.checked; };
 $('cPenMax').oninput = e => { ensureCfg().AutoPetPen.MaxSlots = Math.max(1, Math.min(20, parseInt(e.target.value) || 8)); };
-[['penPetsInput', 'Pets'], ['penExclInput', 'Exclude']].forEach(([id, key]) => {
+$('cTask').onchange = e => { ensureCfg().AutoTask.Enabled = e.target.checked; };
+$('cTaskLoc').onchange = e => { ensureCfg().AutoTask.Locations = e.target.checked; };
+$('cTaskBack').onchange = e => { ensureCfg().AutoTask.ReturnAfter = e.target.checked; };
+const chipArr = path => { const [g, k] = path.split('.'); return ensureCfg()[g][k]; };
+[['penPetsInput', 'AutoPetPen.Pets'], ['penExclInput', 'AutoPetPen.Exclude'], ['taskPetsInput', 'AutoTask.Pets'],
+ ['taskHungryInput', 'AutoTask.FoodHungry'], ['taskThirstyInput', 'AutoTask.FoodThirsty']].forEach(([id, key]) => {
   $(id).addEventListener('keydown', e => {
     if (e.key !== 'Enter') return; e.preventDefault();
     const v = e.target.value.trim(); if (!v) return;
-    const arr = ensureCfg().AutoPetPen[key];
+    const arr = chipArr(key);
     v.split(',').map(x => x.trim()).filter(Boolean).forEach(n => { if (!arr.some(x => x.toLowerCase() === n.toLowerCase())) arr.push(n); });
     e.target.value = ''; renderCfg();
   });
 });
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-chipdel]'); if (!b) return;
-  const [key, i] = b.dataset.chipdel.split(':'); ensureCfg().AutoPetPen[key].splice(+i, 1); renderCfg();
+  const [key, i] = b.dataset.chipdel.split(':'); chipArr(key).splice(+i, 1); renderCfg();
 });
 $('cHA').onchange = e => { ensureCfg().HideAssets = e.target.checked; };
 $('cD3').onchange = e => { ensureCfg().Disable3D = e.target.checked; };
@@ -688,7 +709,7 @@ function buildBody(c) {
   const body = { YOU: cleanRows(c.YOU), THEM: cleanRows(c.THEM), AutoAccept: c.AutoAccept, Paused: c.Paused,
     AutoAcceptTrade: { Enabled: c.AutoAcceptTrade.Enabled, Whitelist: c.AutoAcceptTrade.Whitelist },
     Webhook: c.Webhook || '', ReduceGraphics: c.ReduceGraphics, HideAssets: c.HideAssets, Disable3D: c.Disable3D, FpsCap: c.FpsCap || 0,
-    AutoPetPen: c.AutoPetPen };
+    AutoPetPen: c.AutoPetPen, AutoTask: c.AutoTask };
   if (!body.YOU.length || !body.THEM.length) return 'YOU dan THEM minimal berisi satu item.';
   if (body.YOU.reduce((a, r) => a + r.Amount, 0) > 18) return 'Total item YOU maksimal 18.';
   return body;
@@ -706,7 +727,7 @@ const rowsTxt = rows => normList(rows).map(r => isOffer(r.Name) ? 'Open Offer' :
 function renderTemplates() {
   const list = Object.entries(S.templates || {}).filter(([, t]) => t && t.config).sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
   $('tplList').innerHTML = list.length ? list.map(([id, t]) => {
-    const c = t.config, perf = [c.ReduceGraphics && 'Reduce', c.HideAssets && 'Hide aset', c.Disable3D && 'No 3D', c.FpsCap ? c.FpsCap + ' FPS' : '', c.AutoPetPen && c.AutoPetPen.Enabled ? 'Pet pen' : ''].filter(Boolean).join(' · ');
+    const c = t.config, perf = [c.ReduceGraphics && 'Reduce', c.HideAssets && 'Hide aset', c.Disable3D && 'No 3D', c.FpsCap ? c.FpsCap + ' FPS' : '', c.AutoPetPen && c.AutoPetPen.Enabled ? 'Pet pen' : '', c.AutoTask && c.AutoTask.Enabled ? 'Auto task' : ''].filter(Boolean).join(' · ');
     return `<div class="tpl"><div><b>${esc(t.name)}</b>
       <div class="sum">YOU: ${esc(rowsTxt(c.YOU))}<br>THEM: ${esc(rowsTxt(c.THEM))}${c.Paused ? '<br>Trade Hub dijeda' : ''}${c.AutoAcceptTrade && c.AutoAcceptTrade.Enabled ? '<br>Auto accept trade aktif' : ''}${perf ? '<br>Performa: ' + esc(perf) : ''}</div></div>
       <div class="row"><button class="btn sm pri" type="button" data-tapply="${esc(id)}">Terapkan</button><button class="btn sm" type="button" data-tload="${esc(id)}">Muat</button>
