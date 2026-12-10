@@ -207,6 +207,11 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pg{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;font-size:14px}
 .pg .bar{grid-column:1/-1;height:8px;border-radius:99px;background:var(--line);overflow:hidden}
 .pg .bar i{display:block;height:100%;background:var(--em)}
+.tpls{display:grid;gap:8px}
+.tpl{border:1.5px solid var(--line);border-radius:10px;padding:10px;display:grid;gap:8px}
+.tpl .sum{font-size:12px;color:var(--mute);overflow-wrap:anywhere}
+.tpl .row{gap:6px}.tpl .btn.sm{min-height:34px;padding:4px 10px;font-size:13px}
+.btn.warn{border-color:var(--bad);color:var(--bad)}
 .save{position:sticky;bottom:0;padding:12px 0;background:var(--bg);display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-top:1.5px solid var(--line)}
 @media(max-width:600px){.irow{grid-template-columns:minmax(0,1fr) 70px 44px;grid-template-areas:"n a x" "v p p"}.irow .nm{grid-area:n}.irow .am{grid-area:a}.irow .xx{grid-area:x}.irow .v{grid-area:v}.irow .p{grid-area:p}}
 </style>
@@ -218,6 +223,12 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
           <input id="acctSearch" placeholder="Cari akun…" aria-label="Cari akun">
           <label class="sw" id="massAllWrap" hidden><input type="checkbox" id="massAll" style="width:20px;height:20px;min-height:0;accent-color:var(--em)"> Pilih semua akun</label>
           <div class="alist" id="cfgAccts"></div>
+          <hr style="border:0;border-top:1.5px solid var(--line);margin:4px 0">
+          <h3>Template</h3>
+          <div class="row" style="flex-wrap:nowrap"><input id="tplName" placeholder="Nama template" autocomplete="off" aria-label="Nama template"><button class="btn sm" id="tplSave" type="button" style="flex:none;min-height:44px">Simpan</button></div>
+          <p class="d muted" style="margin:0;font-size:13px">Menyimpan setting yang sedang tampil di editor. Nama yang sama akan ditimpa.</p>
+          <div class="tpls" id="tplList"></div>
+          <span class="muted" id="tplMsg" style="font-size:13px"></span>
         </aside>
         <div class="mainc">
           <div class="row" style="justify-content:space-between"><h3 id="cfgTitle">Config</h3><span class="badge" id="cfgBadge"></span></div>
@@ -339,7 +350,7 @@ $('saveConn').onclick = async () => {
   store.set('tb_url', S.url); store.set('tb_key', S.key);
   $('luaBox').textContent = luaSnippet();
   $('connMsg').textContent = 'Menyambungkan…';
-  try { await api('/index'); $('connMsg').textContent = 'Tersambung. Tempel potongan config di kanan ke config script-mu.'; poll(); }
+  try { await api('/index'); $('connMsg').textContent = 'Tersambung. Tempel potongan config di kanan ke config script-mu.'; poll(); loadTemplates(); }
   catch (e) { $('connMsg').textContent = 'Gagal: ' + e.message + '. Cek URL dan rules Firebase.'; }
 };
 document.addEventListener('click', e => {
@@ -643,16 +654,81 @@ async function loadCfg() {
 $('reloadCfg').onclick = () => { S.cfg = null; S.cfgLoaded = false; loadCfg(); };
 
 function cleanRows(list) { return list.filter(r => String(r.Name || '').trim()).map(r => isOffer(r.Name) ? { Name: 'Open Offer' } : { Name: r.Name.trim(), Amount: +r.Amount || 1, Version: r.Version, Potion: r.Potion }); }
-async function applyCfg() {
-  const c = ensureCfg(), msg = $('cfgMsg');
-  const targets = S.mode === 'mass' ? [...S.mass] : (S.acct ? [S.acct] : []);
-  if (!targets.length) { msg.textContent = 'Pilih minimal satu akun.'; return; }
+function buildBody(c) {
   const body = { YOU: cleanRows(c.YOU), THEM: cleanRows(c.THEM), AutoAccept: c.AutoAccept, Paused: c.Paused,
     AutoAcceptTrade: { Enabled: c.AutoAcceptTrade.Enabled, Whitelist: c.AutoAcceptTrade.Whitelist },
-    Webhook: c.Webhook || '', ReduceGraphics: c.ReduceGraphics, HideAssets: c.HideAssets, Disable3D: c.Disable3D, FpsCap: c.FpsCap || 0,
-    rev: Date.now() };
-  if (!body.YOU.length || !body.THEM.length) { msg.textContent = 'YOU dan THEM minimal berisi satu item.'; return; }
-  if (body.YOU.reduce((a, r) => a + r.Amount, 0) > 18) { msg.textContent = 'Total item YOU maksimal 18.'; return; }
+    Webhook: c.Webhook || '', ReduceGraphics: c.ReduceGraphics, HideAssets: c.HideAssets, Disable3D: c.Disable3D, FpsCap: c.FpsCap || 0 };
+  if (!body.YOU.length || !body.THEM.length) return 'YOU dan THEM minimal berisi satu item.';
+  if (body.YOU.reduce((a, r) => a + r.Amount, 0) > 18) return 'Total item YOU maksimal 18.';
+  return body;
+}
+function cfgTargets() { return S.mode === 'mass' ? [...S.mass] : (S.acct ? [S.acct] : []); }
+
+/* ---------- template ---------- */
+S.templates = {}; S.tplArmed = null;
+async function loadTemplates() {
+  if (!S.url || !S.key) return;
+  try { S.templates = (await api('/templates')) || {}; } catch {}
+  renderTemplates();
+}
+const rowsTxt = rows => normList(rows).map(r => isOffer(r.Name) ? 'Open Offer' : `${r.Amount || 1}× ${r.Name}`).join(', ') || '–';
+function renderTemplates() {
+  const list = Object.entries(S.templates || {}).filter(([, t]) => t && t.config).sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
+  $('tplList').innerHTML = list.length ? list.map(([id, t]) => {
+    const c = t.config, perf = [c.ReduceGraphics && 'Reduce', c.HideAssets && 'Hide aset', c.Disable3D && 'No 3D', c.FpsCap ? c.FpsCap + ' FPS' : ''].filter(Boolean).join(' · ');
+    return `<div class="tpl"><div><b>${esc(t.name)}</b>
+      <div class="sum">YOU: ${esc(rowsTxt(c.YOU))}<br>THEM: ${esc(rowsTxt(c.THEM))}${c.Paused ? '<br>Trade Hub dijeda' : ''}${c.AutoAcceptTrade && c.AutoAcceptTrade.Enabled ? '<br>Auto accept trade aktif' : ''}${perf ? '<br>Performa: ' + esc(perf) : ''}</div></div>
+      <div class="row"><button class="btn sm pri" type="button" data-tapply="${esc(id)}">Terapkan</button><button class="btn sm" type="button" data-tload="${esc(id)}">Muat</button>
+      <button class="btn sm ${S.tplArmed === id ? 'warn' : ''}" type="button" data-tdel="${esc(id)}">${S.tplArmed === id ? 'Yakin hapus?' : 'Hapus'}</button></div></div>`;
+  }).join('') : '<p class="muted" style="margin:0;font-size:13px">Belum ada template.</p>';
+}
+$('tplSave').onclick = async () => {
+  const name = $('tplName').value.trim();
+  if (!name) { $('tplMsg').textContent = 'Isi nama template dulu.'; return; }
+  const built = buildBody(ensureCfg());
+  if (typeof built === 'string') { $('tplMsg').textContent = built; return; }
+  const existing = Object.entries(S.templates || {}).find(([, t]) => t && String(t.name).toLowerCase() === name.toLowerCase());
+  const id = existing ? existing[0] : 't' + Date.now();
+  try {
+    await api(`/templates/${id}`, 'PUT', { name, config: built, updated: Date.now() });
+    $('tplMsg').textContent = existing ? `Template "${name}" diperbarui.` : `Template "${name}" disimpan.`;
+    $('tplName').value = ''; await loadTemplates();
+  } catch (e) { $('tplMsg').textContent = 'Gagal menyimpan: ' + e.message; }
+};
+$('tplName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('tplSave').click(); } });
+$('tplList').addEventListener('click', async e => {
+  const ap = e.target.closest('[data-tapply]'), ld = e.target.closest('[data-tload]'), del = e.target.closest('[data-tdel]');
+  if (ap) {
+    const t = S.templates[ap.dataset.tapply]; if (!t) return;
+    const targets = cfgTargets();
+    if (!targets.length) { $('tplMsg').textContent = 'Pilih akun dulu (atau centang akun di Mass Update).'; return; }
+    $('tplMsg').textContent = 'Menerapkan…';
+    let ok = 0, fail = [];
+    for (const n of targets) {
+      try { await api(`/bots/${encodeURIComponent(n)}/config`, 'PUT', { ...t.config, rev: Date.now() }); ok++; } catch { fail.push(n); }
+    }
+    if (S.acct && targets.includes(S.acct)) { S.cfg = normCfg(t.config); S.cfgLoaded = true; renderCfg(); }
+    $('tplMsg').textContent = `"${t.name}" diterapkan ke ${ok} akun` + (fail.length ? `, gagal: ${fail.join(', ')}` : '.');
+  } else if (ld) {
+    const t = S.templates[ld.dataset.tload]; if (!t) return;
+    S.cfg = normCfg(t.config); renderCfg();
+    $('tplMsg').textContent = `"${t.name}" dimuat ke editor. Klik Terapkan perubahan untuk menyimpan ke akun.`;
+  } else if (del) {
+    const id = del.dataset.tdel;
+    if (S.tplArmed !== id) { S.tplArmed = id; renderTemplates(); setTimeout(() => { if (S.tplArmed === id) { S.tplArmed = null; renderTemplates(); } }, 4000); return; }
+    S.tplArmed = null;
+    try { await api(`/templates/${id}`, 'DELETE'); $('tplMsg').textContent = 'Template dihapus.'; await loadTemplates(); }
+    catch (err) { $('tplMsg').textContent = 'Gagal menghapus: ' + err.message; }
+  }
+});
+
+async function applyCfg() {
+  const c = ensureCfg(), msg = $('cfgMsg');
+  const targets = cfgTargets();
+  if (!targets.length) { msg.textContent = 'Pilih minimal satu akun.'; return; }
+  const built = buildBody(c);
+  if (typeof built === 'string') { msg.textContent = built; return; }
+  const body = { ...built, rev: Date.now() };
   msg.textContent = 'Menyimpan…';
   let ok = 0, fail = [];
   for (const n of targets) {
@@ -731,7 +807,8 @@ async function poll() {
 
 setTab(S.tab);
 renderState();
-if (!S.url || !S.key) showConn(true); else { poll(); loadCfg(); }
+if (!S.url || !S.key) showConn(true); else { poll(); loadCfg(); loadTemplates(); }
+setInterval(loadTemplates, 30000);
 setInterval(poll, 3000);
 }
 </script>
