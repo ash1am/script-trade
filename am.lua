@@ -1599,6 +1599,25 @@ do
         end)
     end
 
+    -- AUTO CLAIM (selalu aktif): gaji & hadiah login --------------
+    do
+        local payR = API:FindFirstChild("PayAPI/Collect")
+        local loginR = API:FindFirstChild("LootBoxAPI/ClaimLoginHandouts")
+        task.spawn(function()
+            local nextLogin = 0
+            task.wait(10)
+            while alive() do
+                if payR then pcall(function() payR:FireServer() end) end
+                if loginR and tick() >= nextLogin then
+                    nextLogin = tick() + 1800
+                    pcall(function() loginR:FireServer() end)
+                    print("[AutoClaim] cek hadiah login")
+                end
+                task.wait(60)
+            end
+        end)
+    end
+
     -- KONTROL DARI WEB (Firebase Realtime Database) ----------------
     local R = Cfg.Remote
     if type(R) == "table" and type(R.Url) == "string" and R.Url ~= ""
