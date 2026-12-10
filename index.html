@@ -481,7 +481,7 @@ function renderInv() {
     const varian = [g.v !== 'Regular' ? g.v : '', g.p !== 'None' ? g.p : ''].filter(Boolean).join(' ');
     const ageTxt = g.ageIdx !== undefined ? AGES[g.ageIdx] : g.a.map((n, j) => n ? `${n} ${AGES[j]}` : '').filter(Boolean).join(', ');
     const src = imgFor(g);
-    const img = /^https:\/\//.test(src) ? `<img loading="lazy" alt="" src="${esc(src)}">` : '';
+    const img = /^https:\/\//.test(src) ? `<img loading="lazy" alt="" referrerpolicy="no-referrer" src="${esc(src)}">` : '';
     return `<div class="it"><div class="pic"><span class="ini">${esc(String(g.n).charAt(0))}</span>${img}
       <span class="cnt">×${esc(g.k)}</span>${g.e ? '<span class="egg">Egg</span>' : ''}${g.r ? `<span class="rd" title="${esc(g.r)}" style="background:${rarColor(g.r)}"></span>` : ''}</div>
       <div class="nm2">${esc(g.n)}${varian ? ` <span class="tag">${esc(varian)}</span>` : ''}</div>
