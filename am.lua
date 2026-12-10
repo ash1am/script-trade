@@ -1,4 +1,9 @@
 local Cfg = getgenv().AdoptMeTradeBotConfig or getgenv().Config
+-- Beberapa executor perlu identitas thread 2 supaya boleh memuat modul game
+do
+    local setid = setthreadidentity or setidentity or (syn and syn.set_thread_identity)
+    if setid then pcall(setid, 2) end
+end
 if not Cfg or type(Cfg) ~= "table" then return end
 
 -- Simpan log terakhir supaya bisa dilihat dari web
@@ -742,7 +747,11 @@ task.spawn(function()
                         else
                             local errStr = tostring(res)
                             warn("[TradeBot] Gagal post listing:", errStr)
-                            if errStr:find("RateLimited") or errStr:find("rate limit") then
+                            if errStr:find("TradeRestrictionViolated") or errStr:find("entry requirements") then
+                                Cfg.Paused = true
+                                notify("Trade Hub", "Akun ini belum memenuhi syarat Trade Hub. Bot Trade Hub dijeda.")
+                                warn("[TradeBot] Akun belum memenuhi syarat Trade Hub, bot Trade Hub dijeda")
+                            elseif errStr:find("RateLimited") or errStr:find("rate limit") then
                                 notify("Rate Limit", "Server sibuk. Cooldown 8 detik...")
                                 task.wait(8)
                             else
@@ -769,6 +778,7 @@ do
     local addItem = API:WaitForChild("TradeAPI/AddItemToOffer")
     local acceptNeg = API:WaitForChild("TradeAPI/AcceptNegotiation")
     local confirmTrade = API:WaitForChild("TradeAPI/ConfirmTrade")
+    local declineTrade = API:FindFirstChild("TradeAPI/DeclineTrade")
 
     getgenv().AdoptMeDirectTradeSession = (getgenv().AdoptMeDirectTradeSession or 0) + 1
     local dtSession = getgenv().AdoptMeDirectTradeSession
@@ -777,6 +787,7 @@ do
     local inTrade = false
     local sendStatus = nil
     local sendQueue = {}
+    local currentJob = nil
 
     local function runAcceptLoop(rounds)
         for _ = 1, rounds do
@@ -796,6 +807,10 @@ do
         end
         if type(x) ~= "table" then return {} end
         local out = {}
+        if #x > 0 then
+            for _, v in ipairs(x) do table.insert(out, v) end
+            return out
+        end
         for _, v in pairs(x) do table.insert(out, v) end
         return out
     end
@@ -854,8 +869,8 @@ do
     local function collect(items)
         local inv = (ClientData.get_data()[me] or {}).inventory or {}
         local used = listedUids()
-        local result = {}
-        for _, req in ipairs(listToArray(items)) do
+        local result, rowOf = {}, {}
+        for rowIdx, req in ipairs(listToArray(items)) do
             local want = tostring(req.Name or ""):lower()
             for _ = 1, (tonumber(req.Amount) or 1) do
                 local found
@@ -875,52 +890,161 @@ do
                 if not found then return nil, req.Name end
                 used[found] = true
                 table.insert(result, found)
+                rowOf[#result] = rowIdx
             end
         end
-        return result
+        return result, nil, rowOf
     end
 
-    local function runSend(job)
-        local total = tonumber(job.Repeat) or 1
-        local done = 0
-        for i = 1, total do
-            if not alive() then break end
-            while inTrade and alive() do task.wait(1) end
-            sendStatus = { id = job.id, status = string.format("berjalan %d/%d", i, total) }
-            local target = Players:FindFirstChild(tostring(job.Target or ""))
-            if not target then
-                print("[AutoSend] pemain tidak ada di server:", tostring(job.Target))
-                sendStatus = { id = job.id, status = "gagal: pemain tidak ada di server" }
-                return
-            end
-            local uids, missing = collect(job.Items)
-            if not uids then
-                print("[AutoSend] stok tidak cukup untuk:", tostring(missing))
-                sendStatus = { id = job.id, status = "gagal: stok tidak cukup untuk " .. tostring(missing) }
-                return
-            end
-            inTrade = true
-            print(string.format("[AutoSend] trade %d/%d ke %s", i, total, target.Name))
-            sendReq:FireServer(target)
-            task.wait(tonumber(job.WaitAfterRequest) or 8)
-            for _, uid in ipairs(uids) do
-                addItem:FireServer(uid)
-                task.wait(0.6)
-            end
-            runAcceptLoop(15)
-            inTrade = false
-            done = done + 1
-            if i < total then task.wait(tonumber(job.Cooldown) or 20) end
+    local function isPresent(uid)
+        local inv = (ClientData.get_data()[me] or {}).inventory or {}
+        for _, items in pairs(inv) do
+            if type(items) == "table" and items[uid] ~= nil then return true end
         end
-        sendStatus = { id = job.id, status = string.format("selesai (%d trade dicoba)", done) }
+        return false
+    end
+
+    -- Satu trade: kirim permintaan, taruh item, Accept/Confirm sampai item keluar dari tas
+    local function tradeOnce(target, uids, job)
+        sendReq:FireServer(target)
+        task.wait(tonumber(job.WaitAfterRequest) or 8)
+        for _, uid in ipairs(uids) do
+            addItem:FireServer(uid)
+            task.wait(0.4)
+        end
+        for _ = 1, 20 do
+            if not alive() or job._stop then break end
+            acceptNeg:FireServer()
+            task.wait(0.5)
+            confirmTrade:FireServer()
+            task.wait(2)
+            local left = 0
+            for _, uid in ipairs(uids) do if isPresent(uid) then left = left + 1 end end
+            if left == 0 then break end
+        end
+        task.wait(1.5)
+        local gone = {}
+        for k, uid in ipairs(uids) do gone[k] = not isPresent(uid) end
+        local anyGone = false
+        for _, g in ipairs(gone) do if g then anyGone = true break end end
+        if not anyGone and declineTrade then pcall(function() declineTrade:FireServer() end) end
+        return gone
+    end
+
+    -- Job: { Targets = {...}, Items = { {Name, Version, Potion, Amount = total per akun} }, PerTrade, Cooldown }
+    local function runSend(job)
+        local targets = listToArray(job.Targets)
+        local legacy = #targets == 0
+        if legacy and job.Target then targets = { tostring(job.Target) } end
+        local rows = {}
+        for _, it in ipairs(listToArray(job.Items)) do
+            local per = tonumber(it.Amount) or 1
+            if legacy then per = per * (tonumber(job.Repeat) or 1) end
+            table.insert(rows, { Name = it.Name, Version = it.Version or "Any", Potion = it.Potion or "Any", Amount = math.max(0, math.floor(per)) })
+        end
+        local perTrade = math.clamp(tonumber(job.PerTrade) or 18, 1, 18)
+        local cooldown = math.max(3, tonumber(job.Cooldown) or 10)
+        local totalPer = 0
+        for _, r in ipairs(rows) do totalPer = totalPer + r.Amount end
+
+        local progress = {}
+        for _, t in ipairs(targets) do progress[t] = { sent = 0, total = totalPer, state = "antre" } end
+        local function setStatus(txt)
+            sendStatus = { id = job.id, status = txt, progress = progress }
+        end
+        setStatus("mulai")
+
+        for ti, tname in ipairs(targets) do
+            if not alive() or job._stop then break end
+            local p = progress[tname]
+            p.state = "berjalan"
+            local remain = {}
+            for i, r in ipairs(rows) do remain[i] = r.Amount end
+            local fails = 0
+            while alive() and not job._stop do
+                local left = 0
+                for _, v in ipairs(remain) do left = left + v end
+                if left <= 0 then break end
+
+                local target = Players:FindFirstChild(tname)
+                local waited = 0
+                while not target and waited < 30 and alive() and not job._stop do
+                    setStatus(string.format("menunggu %s masuk server…", tname))
+                    task.wait(3)
+                    waited = waited + 3
+                    target = Players:FindFirstChild(tname)
+                end
+                if not target then p.state = "dilewati: tidak ada di server" break end
+
+                local batch, rowOfBatch = {}, {}
+                local room = perTrade
+                for i, r in ipairs(rows) do
+                    if room <= 0 then break end
+                    local n = math.min(room, remain[i])
+                    if n > 0 then
+                        table.insert(batch, { Name = r.Name, Version = r.Version, Potion = r.Potion, Amount = n })
+                        rowOfBatch[#batch] = i
+                        room = room - n
+                    end
+                end
+                local uids, missing, rowOf = collect(batch)
+                if not uids then
+                    p.state = "berhenti: stok " .. tostring(missing) .. " habis"
+                    setStatus("berhenti: stok " .. tostring(missing) .. " habis")
+                    print("[AutoSend] stok habis:", tostring(missing))
+                    return
+                end
+
+                while inTrade and alive() do task.wait(1) end
+                inTrade = true
+                currentJob = job
+                setStatus(string.format("trade ke %s (%d/%d)", tname, p.sent, p.total))
+                print(string.format("[AutoSend] trade ke %s: %d item (%d/%d)", tname, #uids, p.sent, p.total))
+                local ok, gone = pcall(tradeOnce, target, uids, job)
+                inTrade = false
+                local delivered = 0
+                if ok then
+                    for k, g in ipairs(gone) do
+                        if g then
+                            delivered = delivered + 1
+                            local ri = rowOfBatch[rowOf[k]]
+                            remain[ri] = math.max(0, remain[ri] - 1)
+                        end
+                    end
+                end
+                p.sent = p.sent + delivered
+                if delivered > 0 then
+                    fails = 0
+                else
+                    fails = fails + 1
+                    print(string.format("[AutoSend] trade ke %s tidak selesai (%d/3)", tname, fails))
+                    if fails >= 3 then p.state = "dilewati: trade tidak diterima 3x" break end
+                end
+                setStatus(string.format("%s: %d/%d", tname, p.sent, p.total))
+                if not job._stop then task.wait(cooldown) end
+            end
+            if p.sent >= p.total then p.state = "selesai"
+            elseif job._stop and p.state == "berjalan" then p.state = "dihentikan" end
+        end
+        currentJob = nil
+        local sum, all = 0, 0
+        for _, p in pairs(progress) do sum = sum + p.sent; all = all + p.total end
+        setStatus(string.format("%s (%d/%d item terkirim)", job._stop and "dihentikan" or "selesai", sum, all))
         print("[AutoSend] selesai")
+    end
+
+    local function stopSending()
+        for i = #sendQueue, 1, -1 do table.remove(sendQueue, i) end
+        if currentJob then currentJob._stop = true end
     end
 
     task.spawn(function()
         while alive() do
             local job = table.remove(sendQueue, 1)
             if job then
+                currentJob = job
                 local ok, err = pcall(runSend, job)
+                currentJob = nil
                 if not ok then
                     inTrade = false
                     sendStatus = { id = job.id, status = "error: " .. tostring(err) }
@@ -1080,6 +1204,9 @@ do
             local lastCmd = nil
             local okc, cmd = call("GET", "/bots/" .. me .. "/commands/send")
             if okc and type(cmd) == "table" then lastCmd = cmd.id end
+            local lastStop = nil
+            local okst, st0 = call("GET", "/bots/" .. me .. "/commands/stop")
+            if okst and type(st0) == "table" then lastStop = st0.id end
 
             task.spawn(function()
                 local lastPush = 0
@@ -1091,6 +1218,14 @@ do
                             if conf[k] ~= nil then Cfg[k] = conf[k] end
                         end
                         print("[Remote] setting dari web diterapkan")
+                        lastPush = 0
+                    end
+
+                    local okx, sc = call("GET", "/bots/" .. me .. "/commands/stop")
+                    if okx and type(sc) == "table" and sc.id ~= nil and sc.id ~= lastStop then
+                        lastStop = sc.id
+                        print("[Remote] perintah stop kirim trade")
+                        stopSending()
                         lastPush = 0
                     end
 

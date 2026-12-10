@@ -203,6 +203,10 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:2px;padding:3px 4px 3px 10px;border-radius:8px;background:var(--card);font-size:14px}
 .chip button{border:0;background:none;cursor:pointer;font-size:17px;padding:2px 6px;color:var(--mute)}
+.prog{display:grid;gap:8px;margin-top:4px}
+.pg{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;font-size:14px}
+.pg .bar{grid-column:1/-1;height:8px;border-radius:99px;background:var(--line);overflow:hidden}
+.pg .bar i{display:block;height:100%;background:var(--em)}
 .save{position:sticky;bottom:0;padding:12px 0;background:var(--bg);display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-top:1.5px solid var(--line)}
 @media(max-width:600px){.irow{grid-template-columns:minmax(0,1fr) 70px 44px;grid-template-areas:"n a x" "v p p"}.irow .nm{grid-area:n}.irow .am{grid-area:a}.irow .xx{grid-area:x}.irow .v{grid-area:v}.irow .p{grid-area:p}}
 </style>
@@ -229,15 +233,19 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
           <details class="sec" open><summary><span class="ico">TS</span><span><b>Trading System</b><br><span class="muted">Auto accept &amp; kirim trade langsung</span></span><span class="n2">3</span></summary>
             <div class="set"><div><div class="t">Auto Accept Trades</div><div class="d">Terima permintaan trade, lalu Accept dan Confirm otomatis. Kamu tidak menaruh item.</div></div><input type="checkbox" class="tg" id="cAAT" aria-label="Auto Accept Trades"></div>
             <div class="set wide"><div><div class="t">Terima hanya dari</div><div class="d">Username yang boleh. Kosong = siapa saja. Tekan Enter untuk menambah.</div></div><div class="chips" id="wlChips"></div><input id="wlInput" placeholder="Ketik username lalu Enter" autocomplete="off"></div>
-            <div class="set wide" id="sendSet"><div><div class="t">Auto Send Trades</div><div class="d">Kirim trade sekarang dari akun ini. Bot langsung Accept dan Confirm tanpa memeriksa isi tawaran lawan, jadi kirim hanya ke akun yang kamu percaya.</div></div>
-              <div class="field"><label for="sTarget">Kirim ke (username, harus satu server)</label><input id="sTarget" autocomplete="off"></div>
+            <div class="set wide" id="sendSet"><div><div class="t">Auto Send Trades</div><div class="d">Kirim item dari akun ini ke satu atau banyak akun. Bot memecah jadi trade berisi maksimal 18 item dan mengirim ke akun tujuan satu per satu sampai totalnya terpenuhi. Bot langsung Accept dan Confirm tanpa memeriksa isi tawaran lawan, jadi kirim hanya ke akun yang kamu percaya.</div></div>
+              <div class="field"><label for="tgInput">Akun tujuan (harus satu server). Tekan Enter, atau tempel banyak username sekaligus.</label>
+                <div class="chips" id="tgChips"></div><input id="tgInput" placeholder="Ketik username lalu Enter" autocomplete="off"></div>
+              <div class="d" style="font-weight:600">Item dan total per akun tujuan</div>
               <div class="items" id="sendRows"></div>
               <div class="row"><button class="btn sm" type="button" data-add="SEND">+ Tambah item</button></div>
               <div class="row">
-                <div class="field" style="width:120px"><label for="sRepeat">Berapa kali</label><input id="sRepeat" type="number" min="1" value="1" inputmode="numeric"></div>
-                <div class="field" style="width:150px"><label for="sCool">Jeda (detik)</label><input id="sCool" type="number" min="5" value="20" inputmode="numeric"></div>
+                <div class="field" style="width:150px"><label for="sPer">Item per trade</label><input id="sPer" type="number" min="1" max="18" value="18" inputmode="numeric"></div>
+                <div class="field" style="width:170px"><label for="sCool">Jeda antar trade (detik)</label><input id="sCool" type="number" min="3" value="10" inputmode="numeric"></div>
               </div>
-              <div class="row"><button class="btn pri" id="doSend" type="button">Kirim trade</button><span class="muted" id="sendMsg"></span></div>
+              <p class="d" id="sendPlan"></p>
+              <div class="row"><button class="btn pri" id="doSend" type="button">Mulai kirim</button><button class="btn" id="stopSend" type="button">Stop</button><span class="muted" id="sendMsg"></span></div>
+              <div id="sendProg"></div>
             </div>
           </details>
 
@@ -374,7 +382,8 @@ function renderState() {
   renderInv();
   const log = normList(st.log);
   $('logBox').innerHTML = log.length ? log.slice().reverse().map(l => `<div class="${String(l).includes(' ! ') ? 'w' : ''}">${esc(l)}</div>`).join('') : '<div class="muted">Belum ada log.</div>';
-  if (st.send && st.send.status) $('sendMsg').textContent = 'Status kirim: ' + st.send.status;
+  if (st.send && st.send.status) $('sendMsg').textContent = 'Status: ' + st.send.status;
+  renderProgress(st.send);
   if (!S.cfgLoaded && st.config && !S.cfg) { S.cfg = normCfg(st.config); renderCfg(); $('cfgMsg').textContent = 'Menampilkan setting yang sedang dipakai bot.'; }
 }
 const AGES = ['NB','JR','PT','TN','PoT','FG'];
@@ -386,6 +395,30 @@ const rarColor = r => (RAR.find(x => x[0] === rarKey(r)) || [0, 0, 'var(--mute)'
 const fmt = n => n >= 10000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'K' : String(n);
 $('invAge').innerHTML += AGES.map((a, i) => `<option value="${i}">${a}</option>`).join('');
 S.invCat = store.get('tb_cat') || 'pets';
+// Gambar item diambil dari Adopt Me Wiki (ikon game sendiri bersifat privat di Roblox)
+const IMG = (() => { try { return JSON.parse(store.get('tb_img2') || '{}') || {}; } catch { return {}; } })();
+const imgPending = new Set(); let imgBusy = false;
+async function fetchWikiImages(names) {
+  const need = [...new Set(names)].filter(n => n && !(n in IMG) && !imgPending.has(n));
+  if (!need.length || imgBusy) return;
+  imgBusy = true;
+  try {
+    for (let i = 0; i < need.length; i += 50) {
+      const chunk = need.slice(i, i + 50); chunk.forEach(n => imgPending.add(n));
+      const url = 'https://adoptme.fandom.com/api.php?action=query&prop=pageimages&piprop=thumbnail&pithumbsize=150&redirects=1&format=json&origin=*&titles=' + encodeURIComponent(chunk.join('|'));
+      const r = await fetch(url).then(x => x.json());
+      const q = r.query || {}, alias = {}, byTitle = {};
+      (q.normalized || []).concat(q.redirects || []).forEach(x => alias[x.from] = x.to);
+      Object.values(q.pages || {}).forEach(p => { if (p.thumbnail) byTitle[p.title] = p.thumbnail.source; });
+      chunk.forEach(n => { let t = n; for (let k = 0; k < 3 && alias[t]; k++) t = alias[t]; IMG[n] = byTitle[t] || ''; imgPending.delete(n); });
+    }
+    store.set('tb_img2', JSON.stringify(IMG));
+  } catch {} finally { imgBusy = false; renderInv(); }
+}
+function imgFor(g) {
+  if (IMG[g.n]) return IMG[g.n];
+  return g.u && !/PrivateImage/i.test(g.u) ? g.u : '';
+}
 S.allStates = null;
 
 function invSource() {
@@ -437,6 +470,7 @@ function renderInv() {
   }
   rows.sort((x, y) => y.k - x.k || String(x.n).localeCompare(y.n));
   S.invRows = rows;
+  fetchWikiImages(rows.map(g => g.n));
   // ringkasan
   const total = rows.reduce((s, g) => s + (+g.k || 0), 0), uniq = new Set(rows.map(g => g.n + '|' + g.v + '|' + g.p)).size;
   const byR = {}; rows.forEach(g => { const k = rarKey(g.r); if (k) byR[k] = (byR[k] || 0) + (+g.k || 0); });
@@ -446,7 +480,8 @@ function renderInv() {
   $('invGrid').innerHTML = rows.length ? rows.map((g, i) => {
     const varian = [g.v !== 'Regular' ? g.v : '', g.p !== 'None' ? g.p : ''].filter(Boolean).join(' ');
     const ageTxt = g.ageIdx !== undefined ? AGES[g.ageIdx] : g.a.map((n, j) => n ? `${n} ${AGES[j]}` : '').filter(Boolean).join(', ');
-    const img = /^https:\/\//.test(g.u || '') ? `<img loading="lazy" alt="" src="${esc(g.u)}">` : '';
+    const src = imgFor(g);
+    const img = /^https:\/\//.test(src) ? `<img loading="lazy" alt="" src="${esc(src)}">` : '';
     return `<div class="it"><div class="pic"><span class="ini">${esc(String(g.n).charAt(0))}</span>${img}
       <span class="cnt">×${esc(g.k)}</span>${g.e ? '<span class="egg">Egg</span>' : ''}${g.r ? `<span class="rd" title="${esc(g.r)}" style="background:${rarColor(g.r)}"></span>` : ''}</div>
       <div class="nm2">${esc(g.n)}${varian ? ` <span class="tag">${esc(varian)}</span>` : ''}</div>
@@ -471,12 +506,12 @@ $('invGrid').addEventListener('click', e => {
 });
 
 /* ---------- config ---------- */
-S.mode = 'one'; S.mass = new Set();
+S.mode = 'one'; S.mass = new Set(); S.targets = [];
 function rowHtml(list, r, i) {
   if (list === 'THEM' && isOffer(r.Name)) return `<div class="irow offer"><input value="Open Offer (item bebas dari pembeli)" disabled aria-label="Open Offer"><button class="x" type="button" data-del="${list}:${i}" aria-label="Hapus">×</button></div>`;
   const sel = (arr, val, f) => `<select class="${f === 'Version' ? 'v' : 'p'}" data-f="${list}:${i}:${f}" aria-label="${f}">${arr.map(o => `<option${o === val ? ' selected' : ''}>${o}</option>`).join('')}</select>`;
   return `<div class="irow"><input class="nm" list="itemNames" value="${esc(r.Name)}" placeholder="Nama item" data-f="${list}:${i}:Name" aria-label="Nama item">
-    <input class="am" type="number" min="1" max="18" value="${esc(r.Amount)}" data-f="${list}:${i}:Amount" aria-label="Jumlah" inputmode="numeric">
+    <input class="am" type="number" min="1" max="${list === 'SEND' ? 100000 : 18}" value="${esc(r.Amount)}" data-f="${list}:${i}:Amount" aria-label="${list === 'SEND' ? 'Total per akun' : 'Jumlah'}" title="${list === 'SEND' ? 'Total per akun tujuan' : 'Jumlah'}" inputmode="numeric">
     ${sel(VERS, r.Version, 'Version')}${sel(POTS, r.Potion, 'Potion')}
     <button class="x xx" type="button" data-del="${list}:${i}" aria-label="Hapus">×</button></div>`;
 }
@@ -490,6 +525,8 @@ function renderCfg() {
   $('wlChips').innerHTML = c.AutoAcceptTrade.Whitelist.map((n, i) => `<span class="chip">${esc(n)}<button type="button" data-wl="${i}" aria-label="Hapus ${esc(n)}">×</button></span>`).join('') || '<span class="muted">Siapa saja</span>';
   $('cHook').value = c.Webhook || '';
   $('sendRows').innerHTML = S.send.map((r, i) => rowHtml('SEND', r, i)).join('') || '<p class="muted">Belum ada item.</p>';
+  $('tgChips').innerHTML = S.targets.map((n, i) => `<span class="chip">${esc(n)}<button type="button" data-tg="${i}" aria-label="Hapus ${esc(n)}">×</button></span>`).join('') || '<span class="muted">Belum ada akun tujuan</span>';
+  renderPlan();
   filterSettings();
 }
 function renderCfgHead() {
@@ -554,7 +591,8 @@ const listOf = l => l === 'SEND' ? S.send : ensureCfg()[l];
 document.addEventListener('input', e => {
   const f = e.target.dataset && e.target.dataset.f; if (!f) return;
   const [l, i, k] = f.split(':'); const row = listOf(l)[+i]; if (!row) return;
-  row[k] = k === 'Amount' ? Math.max(1, Math.min(18, parseInt(e.target.value) || 1)) : e.target.value;
+  row[k] = k === 'Amount' ? Math.max(1, Math.min(l === 'SEND' ? 100000 : 18, parseInt(e.target.value) || 1)) : e.target.value;
+  if (l === 'SEND') renderPlan();
 });
 document.addEventListener('change', e => { if (e.target.dataset && e.target.dataset.f) e.target.dispatchEvent(new Event('input', { bubbles: true })); });
 document.addEventListener('click', e => {
@@ -612,14 +650,53 @@ async function applyCfg() {
 $('saveCfg').onclick = applyCfg;
 document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && S.tab === 'cfg') { e.preventDefault(); applyCfg(); } });
 
+function renderPlan() {
+  const per = Math.max(1, Math.min(18, parseInt($('sPer').value) || 18));
+  const tot = cleanRows(S.send).reduce((a, r) => a + r.Amount, 0), n = S.targets.length;
+  const trades = Math.ceil(tot / per);
+  $('sendPlan').textContent = tot && n
+    ? `Rencana: ${tot} item × ${n} akun = ${tot * n} item, sekitar ${trades} trade per akun (${trades * n} trade total). Perkiraan ±${Math.round(trades * n * (25 + (+$('sCool').value || 10)) / 60)} menit.`
+    : 'Isi akun tujuan dan item untuk melihat rencana.';
+}
+$('sPer').oninput = renderPlan; $('sCool').oninput = renderPlan;
+function addTargets(text) {
+  text.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean).forEach(n => {
+    if (!S.targets.some(x => x.toLowerCase() === n.toLowerCase())) S.targets.push(n);
+  });
+  renderCfg();
+}
+$('tgInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addTargets(e.target.value); e.target.value = ''; } });
+$('tgInput').addEventListener('paste', e => {
+  const t = (e.clipboardData || window.clipboardData).getData('text');
+  if (/[\s,;]/.test(t.trim())) { e.preventDefault(); addTargets(t); }
+});
+$('tgChips').addEventListener('click', e => { const b = e.target.closest('[data-tg]'); if (b) { S.targets.splice(+b.dataset.tg, 1); renderCfg(); } });
+
 $('doSend').onclick = async () => {
-  const target = $('sTarget').value.trim(), items = cleanRows(S.send).filter(r => !isOffer(r.Name));
-  if (!S.acct || !target || !items.length) { $('sendMsg').textContent = 'Isi username tujuan dan minimal satu item.'; return; }
-  const cmd = { id: Date.now(), Target: target, Items: items, Repeat: Math.max(1, +$('sRepeat').value || 1), Cooldown: Math.max(5, +$('sCool').value || 20), WaitAfterRequest: 8 };
+  if ($('tgInput').value.trim()) { addTargets($('tgInput').value); $('tgInput').value = ''; }
+  const items = cleanRows(S.send).filter(r => !isOffer(r.Name));
+  if (!S.acct || !S.targets.length || !items.length) { $('sendMsg').textContent = 'Isi minimal satu akun tujuan dan satu item.'; return; }
+  if (S.targets.some(t => t.toLowerCase() === S.acct.toLowerCase())) { $('sendMsg').textContent = 'Akun tujuan tidak boleh sama dengan akun pengirim.'; return; }
+  const cmd = { id: Date.now(), Targets: S.targets.slice(), Items: items,
+    PerTrade: Math.max(1, Math.min(18, parseInt($('sPer').value) || 18)),
+    Cooldown: Math.max(3, parseInt($('sCool').value) || 10), WaitAfterRequest: 8 };
   $('sendMsg').textContent = 'Mengirim perintah…';
   try { await api(`/bots/${encodeURIComponent(S.acct)}/commands/send`, 'PUT', cmd); $('sendMsg').textContent = 'Perintah terkirim, menunggu bot…'; }
   catch (e) { $('sendMsg').textContent = 'Gagal: ' + e.message; }
 };
+$('stopSend').onclick = async () => {
+  if (!S.acct) return;
+  try { await api(`/bots/${encodeURIComponent(S.acct)}/commands/stop`, 'PUT', { id: Date.now() }); $('sendMsg').textContent = 'Perintah stop terkirim. Trade yang sedang berjalan diselesaikan dulu.'; }
+  catch (e) { $('sendMsg').textContent = 'Gagal: ' + e.message; }
+};
+function renderProgress(send) {
+  const pr = send && send.progress;
+  if (!pr || typeof pr !== 'object') { $('sendProg').innerHTML = ''; return; }
+  $('sendProg').innerHTML = '<div class="prog">' + Object.entries(pr).map(([n, p]) => {
+    const pct = p.total ? Math.min(100, Math.round(100 * (p.sent || 0) / p.total)) : 0;
+    return `<div class="pg"><b>${esc(n)}</b><span class="muted">${esc(p.sent || 0)}/${esc(p.total || 0)} · ${esc(p.state || '')}</span><div class="bar"><i style="width:${pct}%"></i></div></div>`;
+  }).join('') + '</div>';
+}
 
 /* ---------- polling ---------- */
 let busy = false;
