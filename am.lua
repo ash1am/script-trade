@@ -789,6 +789,105 @@ do
     local sendQueue = {}
     local currentJob = nil
 
+    -- PERFORMA: reduce graphics, sembunyikan aset, FPS cap, matikan render 3D --
+    local applyPerf
+    do
+        local RunService = game:GetService("RunService")
+        local Lighting = game:GetService("Lighting")
+        local reduced, hidden = false, false
+
+        local function isMine(o)
+            local ch = LocalPlayer.Character
+            return ch ~= nil and o:IsDescendantOf(ch)
+        end
+
+        local function reduceObj(o)
+            if o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam") or o:IsA("Smoke")
+                or o:IsA("Fire") or o:IsA("Sparkles") then
+                o.Enabled = false
+            elseif o:IsA("Decal") or o:IsA("Texture") then
+                if not isMine(o) then o.Transparency = 1 end
+            elseif o:IsA("BasePart") then
+                o.CastShadow = false
+                o.Reflectance = 0
+                if not isMine(o) then o.Material = Enum.Material.SmoothPlastic end
+            elseif o:IsA("PointLight") or o:IsA("SpotLight") or o:IsA("SurfaceLight") then
+                o.Enabled = false
+            end
+        end
+
+        local function hideObj(o)
+            if isMine(o) then return end
+            if o:IsA("BasePart") then
+                o.Transparency = 1
+                o.CastShadow = false
+            elseif o:IsA("Decal") or o:IsA("Texture") then
+                o.Transparency = 1
+            elseif o:IsA("SurfaceGui") or o:IsA("BillboardGui") then
+                o.Enabled = false
+            elseif o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam") then
+                o.Enabled = false
+            end
+        end
+
+        local function sweep(fn)
+            task.spawn(function()
+                local list = workspace:GetDescendants()
+                for i, o in ipairs(list) do
+                    if not alive() then return end
+                    pcall(fn, o)
+                    if i % 600 == 0 then task.wait() end
+                end
+            end)
+        end
+
+        applyPerf = function()
+            if Cfg.ReduceGraphics and not reduced then
+                reduced = true
+                pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+                pcall(function()
+                    local ugs = UserSettings():GetService("UserGameSettings")
+                    ugs.SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1
+                end)
+                pcall(function()
+                    Lighting.GlobalShadows = false
+                    Lighting.FogEnd = 1e9
+                    for _, e in ipairs(Lighting:GetChildren()) do
+                        if e:IsA("PostEffect") then e.Enabled = false
+                        elseif e:IsA("Atmosphere") then e.Density = 0; e.Haze = 0; e.Glare = 0 end
+                    end
+                end)
+                pcall(function()
+                    local t = workspace.Terrain
+                    t.WaterWaveSize = 0
+                    t.WaterWaveSpeed = 0
+                    t.WaterReflectance = 0
+                    t.Decoration = false
+                    for _, c in ipairs(t:GetChildren()) do
+                        if c:IsA("Clouds") then c.Enabled = false end
+                    end
+                end)
+                sweep(reduceObj)
+                workspace.DescendantAdded:Connect(function(o)
+                    if alive() then pcall(reduceObj, o) end
+                end)
+                print("[Performa] Reduce graphics aktif")
+            end
+            if Cfg.HideAssets and not hidden then
+                hidden = true
+                sweep(hideObj)
+                workspace.DescendantAdded:Connect(function(o)
+                    if alive() then task.defer(function() pcall(hideObj, o) end) end
+                end)
+                print("[Performa] Aset game disembunyikan")
+            end
+            pcall(function() RunService:Set3dRenderingEnabled(not Cfg.Disable3D) end)
+            local cap = tonumber(Cfg.FpsCap)
+            if setfpscap and cap and cap > 0 then pcall(setfpscap, cap) end
+        end
+        task.defer(function() pcall(applyPerf) end)
+    end
+
     local function runAcceptLoop(rounds)
         for _ = 1, rounds do
             if not alive() then return end
@@ -1197,6 +1296,10 @@ do
                     Paused = Cfg.Paused == true,
                     AutoAcceptTrade = Cfg.AutoAcceptTrade or { Enabled = false },
                     Webhook = type(Cfg.Webhook) == "string" and Cfg.Webhook or "",
+                    ReduceGraphics = Cfg.ReduceGraphics == true,
+                    HideAssets = Cfg.HideAssets == true,
+                    Disable3D = Cfg.Disable3D == true,
+                    FpsCap = tonumber(Cfg.FpsCap) or 0,
                 }
             end
 
@@ -1214,9 +1317,10 @@ do
                     local okg, conf = call("GET", "/bots/" .. me .. "/config")
                     if okg and type(conf) == "table" and conf.rev ~= nil and conf.rev ~= lastRev then
                         lastRev = conf.rev
-                        for _, k in ipairs({ "YOU", "THEM", "AutoAccept", "Paused", "AutoAcceptTrade", "Webhook" }) do
+                        for _, k in ipairs({ "YOU", "THEM", "AutoAccept", "Paused", "AutoAcceptTrade", "Webhook", "ReduceGraphics", "HideAssets", "Disable3D", "FpsCap" }) do
                             if conf[k] ~= nil then Cfg[k] = conf[k] end
                         end
+                        pcall(applyPerf)
                         print("[Remote] setting dari web diterapkan")
                         lastPush = 0
                     end

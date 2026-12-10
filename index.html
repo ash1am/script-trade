@@ -249,6 +249,13 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
             </div>
           </details>
 
+          <details class="sec" open><summary><span class="ico">PF</span><span><b>Performa</b><br><span class="muted">Bikin game lebih ringan</span></span><span class="n2">4</span></summary>
+            <div class="set"><div><div class="t">Reduce graphics</div><div class="d">Grafis paling rendah: tanpa bayangan, partikel, efek cahaya dan tekstur. Untuk mengembalikan perlu rejoin.</div></div><input type="checkbox" class="tg" id="cRG" aria-label="Reduce graphics"></div>
+            <div class="set"><div><div class="t">Sembunyikan aset game</div><div class="d">Map, bangunan, dekorasi dan pemain lain jadi tak terlihat (tidak dihapus, jadi kamu tidak jatuh). Untuk mengembalikan perlu rejoin.</div></div><input type="checkbox" class="tg" id="cHA" aria-label="Sembunyikan aset game"></div>
+            <div class="set"><div><div class="t">Matikan render 3D</div><div class="d">Layar jadi hitam, paling ringan. Bot tetap jalan. Bisa dinyalakan lagi dari sini kapan saja.</div></div><input type="checkbox" class="tg" id="cD3" aria-label="Matikan render 3D"></div>
+            <div class="set"><div><div class="t">FPS cap</div><div class="d">Batasi FPS (0 = tidak dibatasi). Butuh executor yang mendukung setfpscap.</div></div><input id="cFps" type="number" min="0" max="240" style="width:100px" inputmode="numeric" aria-label="FPS cap"></div>
+          </details>
+
           <details class="sec"><summary><span class="ico">NT</span><span><b>Notifikasi</b><br><span class="muted">Discord webhook</span></span><span class="n2">1</span></summary>
             <div class="set wide"><div><div class="t">Discord webhook</div><div class="d">Satu pesan per akun yang diperbarui tiap trade Trade Hub selesai. Kosongkan untuk mematikan.</div></div><input id="cHook" placeholder="https://discord.com/api/webhooks/…" autocomplete="off"></div>
           </details>
@@ -308,6 +315,7 @@ function normCfg(c) {
     YOU: normList(c.YOU).map(r => ({ Name: r.Name || r.name || '', Amount: +r.Amount || 1, Version: r.Version || 'Regular', Potion: r.Potion || 'None' })),
     THEM: normList(c.THEM).map(r => isOffer(r.Name) ? { Name: 'Open Offer' } : ({ Name: r.Name || '', Amount: +r.Amount || 1, Version: r.Version || 'Any', Potion: r.Potion || 'Any' })),
     AutoAccept: c.AutoAccept !== false, Paused: c.Paused === true, Webhook: c.Webhook || '',
+    ReduceGraphics: !!c.ReduceGraphics, HideAssets: !!c.HideAssets, Disable3D: !!c.Disable3D, FpsCap: Math.max(0, +c.FpsCap || 0),
     AutoAcceptTrade: { Enabled: !!aat.Enabled, Whitelist: wl.filter(Boolean) }
   };
 }
@@ -524,6 +532,7 @@ function renderCfg() {
   $('cAAT').checked = c.AutoAcceptTrade.Enabled;
   $('wlChips').innerHTML = c.AutoAcceptTrade.Whitelist.map((n, i) => `<span class="chip">${esc(n)}<button type="button" data-wl="${i}" aria-label="Hapus ${esc(n)}">×</button></span>`).join('') || '<span class="muted">Siapa saja</span>';
   $('cHook').value = c.Webhook || '';
+  $('cRG').checked = c.ReduceGraphics; $('cHA').checked = c.HideAssets; $('cD3').checked = c.Disable3D; $('cFps').value = c.FpsCap || 0;
   $('sendRows').innerHTML = S.send.map((r, i) => rowHtml('SEND', r, i)).join('') || '<p class="muted">Belum ada item.</p>';
   $('tgChips').innerHTML = S.targets.map((n, i) => `<span class="chip">${esc(n)}<button type="button" data-tg="${i}" aria-label="Hapus ${esc(n)}">×</button></span>`).join('') || '<span class="muted">Belum ada akun tujuan</span>';
   renderPlan();
@@ -609,6 +618,10 @@ $('cActive').onchange = e => { ensureCfg().Paused = !e.target.checked; };
 $('cAuto').onchange = e => { ensureCfg().AutoAccept = e.target.checked; };
 $('cAAT').onchange = e => { ensureCfg().AutoAcceptTrade.Enabled = e.target.checked; };
 $('cHook').oninput = e => { ensureCfg().Webhook = e.target.value.trim(); };
+$('cRG').onchange = e => { ensureCfg().ReduceGraphics = e.target.checked; };
+$('cHA').onchange = e => { ensureCfg().HideAssets = e.target.checked; };
+$('cD3').onchange = e => { ensureCfg().Disable3D = e.target.checked; };
+$('cFps').oninput = e => { ensureCfg().FpsCap = Math.max(0, Math.min(240, parseInt(e.target.value) || 0)); };
 $('wlInput').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return; e.preventDefault();
   const v = e.target.value.trim(); if (!v) return;
@@ -636,7 +649,8 @@ async function applyCfg() {
   if (!targets.length) { msg.textContent = 'Pilih minimal satu akun.'; return; }
   const body = { YOU: cleanRows(c.YOU), THEM: cleanRows(c.THEM), AutoAccept: c.AutoAccept, Paused: c.Paused,
     AutoAcceptTrade: { Enabled: c.AutoAcceptTrade.Enabled, Whitelist: c.AutoAcceptTrade.Whitelist },
-    Webhook: c.Webhook || '', rev: Date.now() };
+    Webhook: c.Webhook || '', ReduceGraphics: c.ReduceGraphics, HideAssets: c.HideAssets, Disable3D: c.Disable3D, FpsCap: c.FpsCap || 0,
+    rev: Date.now() };
   if (!body.YOU.length || !body.THEM.length) { msg.textContent = 'YOU dan THEM minimal berisi satu item.'; return; }
   if (body.YOU.reduce((a, r) => a + r.Amount, 0) > 18) { msg.textContent = 'Total item YOU maksimal 18.'; return; }
   msg.textContent = 'Menyimpan…';
