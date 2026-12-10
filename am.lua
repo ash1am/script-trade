@@ -947,8 +947,30 @@ do
     end)
 
     -- AUTO SEND ----------------------------------------------------
+    -- Pet yang sedang di pet pen (struktur data dibaca fleksibel)
+    local penDebugDone = false
+    local function penActive()
+        local set, n = {}, 0
+        pcall(function()
+            local ipm = (ClientData.get_data()[me] or {}).idle_progression_manager or {}
+            for k, v in pairs(ipm.active_pets or {}) do
+                local uid
+                if type(k) == "string" and k:find("^%d+_") then uid = k
+                elseif type(v) == "string" then uid = v
+                elseif type(v) == "table" then uid = v.unique or v.unique_id or v.pet_unique or v.item_unique end
+                if uid and not set[uid] then set[uid] = true; n = n + 1 end
+                if not penDebugDone then
+                    penDebugDone = true
+                    print("[PetPen] contoh data pen:", tostring(k), type(v) == "table" and HttpService:JSONEncode(v):sub(1, 200) or tostring(v))
+                end
+            end
+        end)
+        return set, n
+    end
+
     local function listedUids()
         local listed = {}
+        for uid in pairs(penActive()) do listed[uid] = true end
         pcall(function()
             for k, v in pairs(TradeHubHelper.get_escrowed_items() or {}) do
                 if type(v) == "string" then listed[v] = true
@@ -1165,6 +1187,103 @@ do
         end)
     end
 
+    -- AUTO PET PEN ------------------------------------------------
+    do
+        local addPetRemote = API:FindFirstChild("IdleProgressionAPI/AddPet")
+        local removePetRemote = API:FindFirstChild("IdleProgressionAPI/RemovePet")
+        local function petName(it)
+            local db = ItemDB.pets and ItemDB.pets[it.id]
+            return tostring(db and db.name or it.id)
+        end
+        local function equippedPets()
+            local set = {}
+            pcall(function()
+                local em = (ClientData.get_data()[me] or {}).equip_manager or {}
+                for k, v in pairs(em.pets or {}) do
+                    if type(v) == "table" then
+                        local u = v.unique or v.unique_id or v.id
+                        if u then set[u] = true end
+                    elseif type(v) == "string" then set[v] = true
+                    elseif type(k) == "string" then set[k] = true end
+                end
+            end)
+            return set
+        end
+        local function candidates(P)
+            local pets = ((ClientData.get_data()[me] or {}).inventory or {}).pets or {}
+            local skip = listedUids()
+            for u in pairs(equippedPets()) do skip[u] = true end
+            local wants, hasWants = {}, false
+            for i, n in ipairs(listToArray(P.Pets)) do wants[tostring(n):lower()] = i; hasWants = true end
+            local excl = {}
+            for _, n in ipairs(listToArray(P.Exclude)) do excl[tostring(n):lower()] = true end
+            local list = {}
+            for uid, it in pairs(pets) do
+                if type(it) == "table" and not skip[uid] then
+                    local low = petName(it):lower()
+                    local age = tonumber(type(it.properties) == "table" and it.properties.age) or 1
+                    local isEgg = low:find("egg") ~= nil
+                    local ok = not excl[low] and (not hasWants or wants[low] ~= nil)
+                    if isEgg then ok = false end -- telur tidak pernah dimasukkan
+                    if ok and not isEgg and age >= 6 then ok = false end
+                    if ok then
+                        table.insert(list, { uid = uid, name = petName(it), pri = wants[low] or 999, age = age })
+                    end
+                end
+            end
+            table.sort(list, function(a, b)
+                if a.pri ~= b.pri then return a.pri < b.pri end
+                return a.age > b.age
+            end)
+            return list
+        end
+
+        task.spawn(function()
+            local nextAddAt = 0
+            while alive() do
+                local P = Cfg.AutoPetPen
+                if type(P) == "table" and P.Enabled and addPetRemote and removePetRemote then
+                    pcall(function()
+                        local pets = ((ClientData.get_data()[me] or {}).inventory or {}).pets or {}
+                        -- keluarkan pet yang sudah full grown
+                        for uid in pairs((penActive())) do
+                            local it = pets[uid]
+                            if type(it) == "table" then
+                                local age = tonumber(type(it.properties) == "table" and it.properties.age) or 1
+                                if age >= 6 and not petName(it):lower():find("egg") then
+                                    removePetRemote:FireServer(uid)
+                                    print("[PetPen] keluarkan (full grown):", petName(it))
+                                    nextAddAt = 0
+                                    task.wait(1.5)
+                                end
+                            end
+                        end
+                        -- isi slot kosong
+                        local _, n = penActive()
+                        local maxSlots = tonumber(P.MaxSlots) or 8
+                        if n < maxSlots and tick() >= nextAddAt then
+                            for _, c in ipairs(candidates(P)) do
+                                if n >= maxSlots or not alive() then break end
+                                addPetRemote:FireServer(c.uid)
+                                task.wait(1.5)
+                                local _, n2 = penActive()
+                                if n2 > n then
+                                    n = n2
+                                    print("[PetPen] masukkan:", c.name)
+                                else
+                                    -- pen penuh atau pet ditolak: coba lagi 5 menit lagi
+                                    nextAddAt = tick() + 300
+                                    break
+                                end
+                            end
+                        end
+                    end)
+                end
+                task.wait(math.max(10, tonumber(type(P) == "table" and P.Interval) or 30))
+            end
+        end)
+    end
+
     -- KONTROL DARI WEB (Firebase Realtime Database) ----------------
     local R = Cfg.Remote
     if type(R) == "table" and type(R.Url) == "string" and R.Url ~= ""
@@ -1300,6 +1419,7 @@ do
                     HideAssets = Cfg.HideAssets == true,
                     Disable3D = Cfg.Disable3D == true,
                     FpsCap = tonumber(Cfg.FpsCap) or 0,
+                    AutoPetPen = Cfg.AutoPetPen or { Enabled = false },
                 }
             end
 
@@ -1317,7 +1437,7 @@ do
                     local okg, conf = call("GET", "/bots/" .. me .. "/config")
                     if okg and type(conf) == "table" and conf.rev ~= nil and conf.rev ~= lastRev then
                         lastRev = conf.rev
-                        for _, k in ipairs({ "YOU", "THEM", "AutoAccept", "Paused", "AutoAcceptTrade", "Webhook", "ReduceGraphics", "HideAssets", "Disable3D", "FpsCap" }) do
+                        for _, k in ipairs({ "YOU", "THEM", "AutoAccept", "Paused", "AutoAcceptTrade", "Webhook", "ReduceGraphics", "HideAssets", "Disable3D", "FpsCap", "AutoPetPen" }) do
                             if conf[k] ~= nil then Cfg[k] = conf[k] end
                         end
                         pcall(applyPerf)
@@ -1353,6 +1473,7 @@ do
                         call("PUT", "/bots/" .. me .. "/state", {
                             lastSeen = now,
                             listings = listings,
+                            penCount = select(2, penActive()),
                             hubTrades = getgenv()["AdoptMeTradeCount_" .. me] or 0,
                             appliedRev = lastRev,
                             inTrade = inTrade,
