@@ -219,6 +219,8 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
           <input id="acctSearch" placeholder="Cari akun…" aria-label="Cari akun">
           <label class="sw" id="massAllWrap" hidden><input type="checkbox" id="massAll" style="width:20px;height:20px;min-height:0;accent-color:var(--em)"> Pilih semua akun</label>
           <div class="alist" id="cfgAccts"></div>
+          <div id="purgeWrap" hidden><button class="btn sm warn" id="purgeBtn" type="button" style="width:100%"></button>
+            <span class="muted" id="purgeMsg" style="font-size:13px"></span></div>
           <hr style="border:0;border-top:1.5px solid var(--line);margin:4px 0">
           <h3>Template</h3>
           <div class="row" style="flex-wrap:nowrap"><input id="tplName" placeholder="Nama template" autocomplete="off" aria-label="Nama template"><button class="btn sm" id="tplSave" type="button" style="flex:none;min-height:44px">Simpan</button></div>
@@ -327,8 +329,12 @@ document.addEventListener('click', e => {
 /* ---------- akun ---------- */
 const ago = s => { if (!s) return 'belum pernah'; const d = Math.max(0, Math.round(Date.now()/1000 - s)); return d < 60 ? d + ' dtk lalu' : d < 3600 ? Math.round(d/60) + ' mnt lalu' : Math.round(d/3600) + ' jam lalu'; };
 const online = s => s && (Date.now()/1000 - s) < 45;
+// Akun yang tidak aktif lebih dari 1 hari disembunyikan dari web
+const recent = s => s && (Date.now()/1000 - s) < 86400;
+const activeNames = () => Object.keys(S.index).filter(n => recent(S.index[n]));
+const staleNames = () => Object.keys(S.index).filter(n => !recent(S.index[n]));
 function renderAccts() {
-  const names = Object.keys(S.index).sort();
+  const names = activeNames().sort();
   if (!names.length) { $('acctList').innerHTML = '<span class="muted">Belum ada akun. Jalankan script dengan blok Remote di config.</span>'; return; }
   setTimeout(renderCfgAccts);
   $('acctList').innerHTML = names.map(n => `<button class="acct" type="button" data-acct="${esc(n)}" aria-pressed="${n === S.acct}"><span class="dot ${online(S.index[n]) ? 'on' : ''}"></span>${esc(n)} <small>${esc(ago(S.index[n]))}</small></button>`).join('');
@@ -407,7 +413,8 @@ S.allStates = null;
 function invSource() {
   if ($('invAcct').value !== '*' || !S.allStates) return normList(S.state && S.state.inventory);
   const map = new Map();
-  for (const st of Object.values(S.allStates)) {
+  for (const [nm, st] of Object.entries(S.allStates)) {
+    if (!recent(S.index[nm])) continue;
     for (const g of normList(st && st.state && st.state.inventory)) {
       const key = [g.c, g.n, g.v, g.p].join('|');
       const m = map.get(key) || { ...g, k: 0, f: 0, a: [0,0,0,0,0,0] };
@@ -517,7 +524,7 @@ function renderCfgHead() {
 }
 function renderCfgAccts() {
   const q = $('acctSearch').value.trim().toLowerCase(), mass = S.mode === 'mass';
-  const names = Object.keys(S.index).sort().filter(n => !q || n.toLowerCase().includes(q));
+  const names = activeNames().sort().filter(n => !q || n.toLowerCase().includes(q));
   $('cfgAccts').innerHTML = names.map(n => {
     const on = online(S.index[n]);
     return `<button class="aitem" type="button" data-cfgacct="${esc(n)}" aria-current="${!mass && n === S.acct}">
@@ -525,9 +532,32 @@ function renderCfgAccts() {
       <span><b>${esc(n)}</b><br><span class="muted">${esc(ago(S.index[n]))}</span></span><span class="badge ${on ? 'on' : ''}">${on ? 'On' : 'Off'}</span></button>`;
   }).join('') || '<p class="muted">Tidak ada akun.</p>';
   $('massAll').checked = names.length > 0 && names.every(n => S.mass.has(n));
+  const stale = staleNames();
+  $('purgeWrap').hidden = !stale.length;
+  if (stale.length) $('purgeBtn').textContent = S.purgeArmed ? `Yakin hapus ${stale.length} akun? Tidak bisa dibatalkan` : `Hapus ${stale.length} akun tidak aktif (offline > 1 hari)`;
   renderCfgHead();
 }
 $('acctSearch').oninput = renderCfgAccts;
+$('purgeBtn').onclick = async () => {
+  const stale = staleNames(); if (!stale.length) return;
+  if (!S.purgeArmed) {
+    S.purgeArmed = true; renderCfgAccts();
+    setTimeout(() => { if (S.purgeArmed) { S.purgeArmed = false; renderCfgAccts(); } }, 5000);
+    return;
+  }
+  S.purgeArmed = false;
+  $('purgeMsg').textContent = 'Menghapus…';
+  let ok = 0, fail = [];
+  for (const n of stale) {
+    try {
+      await api(`/bots/${encodeURIComponent(n)}`, 'DELETE');
+      await api(`/index/${encodeURIComponent(n)}`, 'DELETE');
+      delete S.index[n]; S.mass.delete(n); ok++;
+    } catch { fail.push(n); }
+  }
+  $('purgeMsg').textContent = `${ok} akun dihapus` + (fail.length ? `, gagal: ${fail.join(', ')}` : '.');
+  renderAccts(); renderCfgAccts();
+};
 $('cfgAccts').addEventListener('click', e => {
   const b = e.target.closest('[data-cfgacct]'); if (!b) return;
   const n = b.dataset.cfgacct;
@@ -537,7 +567,7 @@ $('cfgAccts').addEventListener('click', e => {
 });
 $('massAll').onchange = e => {
   const q = $('acctSearch').value.trim().toLowerCase();
-  Object.keys(S.index).filter(n => !q || n.toLowerCase().includes(q)).forEach(n => e.target.checked ? S.mass.add(n) : S.mass.delete(n));
+  activeNames().filter(n => !q || n.toLowerCase().includes(q)).forEach(n => e.target.checked ? S.mass.add(n) : S.mass.delete(n));
   renderCfgAccts();
 };
 function setMode(m) {

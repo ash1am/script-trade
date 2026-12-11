@@ -603,6 +603,7 @@ task.spawn(function()
     upsertStatusMessage()
     local lastRefresh = 0
     local lastPostAt = 0
+    local slotCap, slotCapUntil = 3, 0
 
     while getgenv().AdoptMeTradeBotSession == mySession do
         task.wait(2)
@@ -720,9 +721,10 @@ task.spawn(function()
         if getgenv().AdoptMeTradeBotSession ~= mySession then break end
 
         -- 3. Auto Create Listing per Slot
-        if activeCount < 3 and tick() - lastPostAt > 6 then
+        if tick() > slotCapUntil then slotCap = 3 end
+        if activeCount < slotCap and tick() - lastPostAt > 6 then
             for rIdx, r in ipairs(activeRules) do
-                if not ruleSatisfied[rIdx] and activeCount < 3 then
+                if not ruleSatisfied[rIdx] and activeCount < slotCap then
                     local uniques = findMultipleItemsInBag(r.YOU)
                     if uniques and #uniques > 0 then
                         local responderItems = resolveDemandList(r.THEM)
@@ -747,7 +749,12 @@ task.spawn(function()
                         else
                             local errStr = tostring(res)
                             warn("[TradeBot] Gagal post listing:", errStr)
-                            if errStr:find("TradeRestrictionViolated") or errStr:find("entry requirements") then
+                            if errStr:find("MaxConcurrentListings") or errStr:find("max_concurrent_listings") then
+                                slotCap = math.max(0, activeCount)
+                                slotCapUntil = tick() + 600
+                                warn(string.format("[TradeBot] Batas listing penuh (server). Bot berhenti memasang listing baru selama 10 menit (terbaca %d listing).", activeCount))
+                                pcall(function() TradeHubHelper.refresh_async() end)
+                            elseif errStr:find("TradeRestrictionViolated") or errStr:find("entry requirements") then
                                 Cfg.Paused = true
                                 notify("Trade Hub", "Akun ini belum memenuhi syarat Trade Hub. Bot Trade Hub dijeda.")
                                 warn("[TradeBot] Akun belum memenuhi syarat Trade Hub, bot Trade Hub dijeda")
