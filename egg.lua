@@ -165,15 +165,43 @@ local function posOf(inst)
     local p = inst:FindFirstAncestorWhichIsA("BasePart")
     return p and p.Position
 end
-local function goTo(pos)
-    local r = hrp()
-    if r and pos then
-        r.CFrame = CFrame.new(pos + Vector3.new(0, 3, 4))
-        task.wait(0.5)
+-- Berjalan seperti pemain biasa (pathfinding + lompat), tanpa teleport
+local PFS = game:GetService("PathfindingService")
+local function moveStep(hum, p, limit)
+    local done = false
+    local c = hum.MoveToFinished:Connect(function() done = true end)
+    hum:MoveTo(p)
+    local t1 = tick()
+    while not done and tick() - t1 < (limit or 4) do task.wait(0.1) end
+    c:Disconnect()
+end
+local function goTo(pos, timeout)
+    if not pos then return false end
+    local char = LP.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not (hum and root) then return false end
+    timeout = timeout or 45
+    local t0 = tick()
+    for _ = 1, 3 do
+        if (root.Position - pos).Magnitude < 7 or tick() - t0 > timeout then break end
+        local path = PFS:CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
+        local ok = pcall(function() path:ComputeAsync(root.Position, pos) end)
+        if ok and path.Status == Enum.PathStatus.Success then
+            for _, wp in ipairs(path:GetWaypoints()) do
+                if tick() - t0 > timeout or (root.Position - pos).Magnitude < 7 then break end
+                if wp.Action == Enum.PathWaypointAction.Jump then hum.Jump = true end
+                moveStep(hum, wp.Position, 3)
+            end
+        else
+            moveStep(hum, pos, 8)
+        end
     end
+    task.wait(0.3 + math.random() * 0.4)
+    return (root.Position - pos).Magnitude < 10
 end
 local function firePrompt(p)
-    goTo(posOf(p.Parent))
+    goTo(posOf(p.Parent), 40)
     if fireproximityprompt then
         pcall(fireproximityprompt, p)
     else
@@ -358,7 +386,17 @@ end)
 
 ---------------------------------------------------------------- tutorial
 local function tutorialHud() return tonumber(LP:GetAttribute("TutorialHud")) or 0 end
-local function tutorialFinished() return tutorialHud() >= 3 end
+local function tradeUnlocked()
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP and p.Character then
+            local r = p.Character:FindFirstChild("HumanoidRootPart")
+            local tp = r and r:FindFirstChild("TradePrompt")
+            if tp and tp:IsA("ProximityPrompt") and tp.Enabled then return true end
+        end
+    end
+    return false
+end
+local function tutorialFinished() return tutorialHud() >= 3 or tradeUnlocked() end
 
 local function equipAxe()
     local char = LP.Character
@@ -536,7 +574,7 @@ local function runTutorial()
         end
         if #cands == 0 then return nil end
         table.sort(cands, function(a, b) return a.d < b.d end)
-        return cands[math.random(1, math.min(#cands, 12))].m
+        return cands[math.random(1, math.min(#cands, 4))].m
     end
 
     local treePos, skip = nil, {}
@@ -582,7 +620,7 @@ local function runTutorial()
             local plots = workspace:FindFirstChild("Plots")
             local pl = plots and LP:GetAttribute("PlotId") and plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId")))
             local target = pl and posOf(pl)
-            if target then walkTo(target, 12) end
+            if target then goTo(target, 25) end
             if waitUntil(function() return picked end, 4) then break end
         end
     end
