@@ -334,8 +334,59 @@ local function expandRuleList(rulePart)
     return list
 end
 
-local function findMultipleItemsInBag(rule)
-    local reqList = expandRuleList(rule)
+-- Grup ATAU di YOU: { AnyOf = { item1, item2, ... }, Optional = true }
+-- Opsi dicoba berurutan; kalau semua tidak ada dan Optional, listing dipasang tanpa grup itu.
+local function isGroup(e) return type(e) == "table" and type(e.AnyOf) == "table" end
+local function asArray(t)
+    local out = {}
+    if type(t) ~= "table" then return out end
+    if #t > 0 then
+        for _, v in ipairs(t) do out[#out + 1] = v end
+    else
+        local keys = {}
+        for k in pairs(t) do keys[#keys + 1] = k end
+        table.sort(keys, function(a, b) return (tonumber(a) or 0) < (tonumber(b) or 0) end)
+        for _, k in ipairs(keys) do out[#out + 1] = t[k] end
+    end
+    return out
+end
+
+local function youVariants(rulePart)
+    if type(rulePart) ~= "table" then return { {} } end
+    if rulePart.Name or rulePart.name or rulePart.ItemName or rulePart.item_name or rulePart.kind or rulePart.id then
+        return { expandRuleList(rulePart) }
+    end
+    local base, groups = {}, {}
+    for _, it in ipairs(asArray(rulePart)) do
+        if isGroup(it) then groups[#groups + 1] = it else base[#base + 1] = it end
+    end
+    local combos = { {} }
+    for _, g in ipairs(groups) do
+        local nextC = {}
+        for _, c in ipairs(combos) do
+            for _, o in ipairs(asArray(g.AnyOf)) do
+                local n = {}
+                for _, x in ipairs(c) do n[#n + 1] = x end
+                n[#n + 1] = o
+                nextC[#nextC + 1] = n
+            end
+            if g.Optional ~= false then nextC[#nextC + 1] = c end
+        end
+        combos = nextC
+        if #combos > 64 then break end
+    end
+    local out = {}
+    for _, c in ipairs(combos) do
+        local raw = {}
+        for _, b in ipairs(base) do raw[#raw + 1] = b end
+        for _, x in ipairs(c) do raw[#raw + 1] = x end
+        local flat = expandRuleList(raw)
+        if #flat > 0 then out[#out + 1] = flat end
+    end
+    return out
+end
+
+local function findFlatInBag(reqList)
     if #reqList == 0 then return nil end
 
     local data = ClientData.get_data()[LocalPlayer.Name]
@@ -387,12 +438,24 @@ local function findMultipleItemsInBag(rule)
         end
 
         if not found then
-            dbgThrottle("bag" .. req.Name, string.format("Stok bebas tidak cukup untuk '%s' (butuh total %d item YOU; item yang sedang terpasang di listing tidak dihitung).", req.Name, #reqList), 30)
-            return nil
+            return nil, req.Name
         end
     end
 
     return resultUniques
+end
+
+local function findMultipleItemsInBag(rule)
+    local lastMissing
+    for _, flat in ipairs(youVariants(rule)) do
+        local uniques, missing = findFlatInBag(flat)
+        if uniques then return uniques end
+        lastMissing = missing or lastMissing
+    end
+    if lastMissing then
+        dbgThrottle("bag" .. tostring(lastMissing), string.format("Stok bebas tidak cukup untuk '%s' (item yang sedang terpasang di listing tidak dihitung).", tostring(lastMissing)), 30)
+    end
+    return nil
 end
 
 local function resolveSingleDemand(ruleItem)
@@ -510,9 +573,10 @@ local function doesListingMatchRule(lData, rule)
     local lister = lData.lister_items or lData.items or {}
     local responder = lData.responder_items or {}
 
-    local youList = expandRuleList(rule.YOU)
-    if #lister ~= #youList then lastWhy = string.format("jumlah item YOU beda (listing %d, config %d)", #lister, #youList) return false end
-
+    local youOk = false
+    for _, youList in ipairs(youVariants(rule.YOU)) do
+      if #lister == #youList then
+        local allFound = true
     local usedLister = {}
     for _, req in ipairs(youList) do
         local reqName = req.Name:lower():gsub("^%s+", ""):gsub("%s+$", "")
@@ -540,8 +604,12 @@ local function doesListingMatchRule(lData, rule)
                 end
             end
         end
-        if not found then lastWhy = "item YOU tidak cocok: " .. reqName return false end
+        if not found then allFound = false break end
     end
+        if allFound then youOk = true break end
+      end
+    end
+    if not youOk then lastWhy = "item YOU tidak cocok dengan config" return false end
 
     local resolvedDemand = resolveDemandList(rule.THEM)
     if #responder ~= #resolvedDemand then lastWhy = string.format("jumlah item THEM beda (listing %d, config %d)", #responder, #resolvedDemand) return false end

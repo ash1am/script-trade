@@ -200,6 +200,12 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .irow{display:grid;grid-template-columns:minmax(0,3fr) 76px minmax(0,1.2fr) minmax(0,1.2fr) 44px;gap:8px;align-items:center}
 .irow.offer{grid-template-columns:minmax(0,1fr) 44px}
 .x{min-height:44px;border:0;border-radius:10px;background:var(--card);cursor:pointer;font-size:20px}
+.grp{border:1.5px dashed var(--em);border-radius:12px;padding:10px;display:grid;gap:8px}
+.grp .gh{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font-size:14px}
+.grp .gh b{color:var(--emk)}
+.grp .or{font-size:12px;font-weight:700;color:var(--mute);text-align:center}
+.grp label{display:flex;align-items:center;gap:6px;cursor:pointer}
+.grp label input{width:18px;height:18px;min-height:0;accent-color:var(--em)}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:2px;padding:3px 4px 3px 10px;border-radius:8px;background:var(--card);font-size:14px}
 .chip button{border:0;background:none;cursor:pointer;font-size:17px;padding:2px 6px;color:var(--mute)}
@@ -235,7 +241,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
           <details class="sec" open><summary><span class="ico">TH</span><span><b>Trade Hub</b><br><span class="muted">Listing otomatis &amp; tawaran masuk</span></span><span class="n2">4</span></summary>
             <div class="set"><div><div class="t">Bot Trade Hub aktif</div><div class="d">Pasang listing dan terima tawaran otomatis. Matikan untuk menjeda (listing yang ada tetap).</div></div><input type="checkbox" class="tg" id="cActive" aria-label="Bot Trade Hub aktif"></div>
             <div class="set"><div><div class="t">Auto accept tawaran</div><div class="d">Terima tawaran Trade Hub yang cocok dengan daftar THEM.</div></div><input type="checkbox" class="tg" id="cAuto" aria-label="Auto accept tawaran"></div>
-            <div class="set wide"><div><div class="t">YOU — item yang dipasang</div><div class="d">Dipakai di tiap slot (3 slot). Total maksimal 18 item.</div></div><div class="items" id="youRows"></div><div class="row"><button class="btn sm" type="button" data-add="YOU">+ Tambah item</button></div></div>
+            <div class="set wide"><div><div class="t">YOU — item yang dipasang</div><div class="d">Dipakai di tiap slot (3 slot). Total maksimal 18 item. Pakai <b>Grup ATAU</b> untuk item pilihan: bot memakai opsi pertama yang ada di tas, dan kalau semua opsi habis (dan grup boleh kosong), listing tetap dipasang tanpa grup itu.</div></div><div class="items" id="youRows"></div><div class="row"><button class="btn sm" type="button" data-add="YOU">+ Tambah item</button><button class="btn sm" type="button" id="addGroup">+ Grup ATAU</button></div></div>
             <div class="set wide"><div><div class="t">THEM — item yang diminta</div><div class="d">Item yang harus diberikan pembeli. Open Offer = boleh tambah item bebas.</div></div><div class="items" id="themRows"></div><div class="row"><button class="btn sm" type="button" data-add="THEM">+ Tambah item</button><button class="btn sm" type="button" id="addOffer">+ Slot Open Offer</button></div></div>
           </details>
 
@@ -292,7 +298,9 @@ function normList(x) {
 function normCfg(c) {
   c = c || {};
   return {
-    YOU: normList(c.YOU).map(r => ({ Name: r.Name || r.name || '', Amount: +r.Amount || 1, Version: r.Version || 'Regular', Potion: r.Potion || 'None' })),
+    YOU: normList(c.YOU).map(r => r.AnyOf
+      ? { AnyOf: normList(r.AnyOf).map(o => ({ Name: o.Name || o.name || '', Amount: +o.Amount || 1, Version: o.Version || 'Regular', Potion: o.Potion || 'None' })), Optional: r.Optional !== false }
+      : ({ Name: r.Name || r.name || '', Amount: +r.Amount || 1, Version: r.Version || 'Regular', Potion: r.Potion || 'None' })),
     THEM: normList(c.THEM).map(r => isOffer(r.Name) ? { Name: 'Open Offer' } : ({ Name: r.Name || '', Amount: +r.Amount || 1, Version: r.Version || 'Any', Potion: r.Potion || 'Any' })),
     AutoAccept: c.AutoAccept !== false, Paused: c.Paused === true,
     Webhook: c.Webhook || ''
@@ -497,6 +505,14 @@ $('invGrid').addEventListener('click', e => {
 
 /* ---------- config ---------- */
 S.mode = 'one'; S.mass = new Set();
+function groupHtml(g, i) {
+  const opts = g.AnyOf.map((o, j) => rowHtml('YOU', o, i + ':' + j) + (j < g.AnyOf.length - 1 ? '<div class="or">ATAU</div>' : '')).join('')
+    || '<p class="muted">Belum ada opsi.</p>';
+  return `<div class="grp"><div class="gh"><b>Grup ATAU</b><span class="muted">pakai opsi pertama yang tersedia</span>
+    <label><input type="checkbox" data-gopt="${i}" ${g.Optional ? 'checked' : ''}> Boleh kosong kalau semua habis</label>
+    <button class="btn sm" type="button" data-addopt="${i}">+ Opsi</button>
+    <button class="btn sm warn" type="button" data-del="YOU:${i}">Hapus grup</button></div>${opts}</div>`;
+}
 function rowHtml(list, r, i) {
   if (list === 'THEM' && isOffer(r.Name)) return `<div class="irow offer"><input value="Open Offer (item bebas dari pembeli)" disabled aria-label="Open Offer"><button class="x" type="button" data-del="${list}:${i}" aria-label="Hapus">×</button></div>`;
   const sel = (arr, val, f) => `<select class="${f === 'Version' ? 'v' : 'p'}" data-f="${list}:${i}:${f}" aria-label="${f}">${arr.map(o => `<option${o === val ? ' selected' : ''}>${o}</option>`).join('')}</select>`;
@@ -509,7 +525,7 @@ function ensureCfg() { if (!S.cfg) S.cfg = normCfg({}); return S.cfg; }
 function renderCfg() {
   const c = S.cfg || normCfg({});
   $('cActive').checked = !c.Paused; $('cAuto').checked = c.AutoAccept;
-  $('youRows').innerHTML = c.YOU.map((r, i) => rowHtml('YOU', r, i)).join('') || '<p class="muted">Belum ada item.</p>';
+  $('youRows').innerHTML = c.YOU.map((r, i) => r.AnyOf ? groupHtml(r, i) : rowHtml('YOU', r, i)).join('') || '<p class="muted">Belum ada item.</p>';
   $('themRows').innerHTML = c.THEM.map((r, i) => rowHtml('THEM', r, i)).join('') || '<p class="muted">Belum ada item.</p>';
   $('cHook').value = c.Webhook || '';
   filterSettings();
@@ -596,16 +612,34 @@ $('setSearch').oninput = filterSettings;
 const listOf = l => ensureCfg()[l];
 document.addEventListener('input', e => {
   const f = e.target.dataset && e.target.dataset.f; if (!f) return;
-  const [l, i, k] = f.split(':'); const row = listOf(l)[+i]; if (!row) return;
+  const parts = f.split(':'); const l = parts[0], k = parts[parts.length - 1];
+  let row = listOf(l)[+parts[1]];
+  if (parts.length === 4) row = row && row.AnyOf ? row.AnyOf[+parts[2]] : null;
+  if (!row) return;
   row[k] = k === 'Amount' ? Math.max(1, Math.min(18, parseInt(e.target.value) || 1)) : e.target.value;
 });
 document.addEventListener('change', e => { if (e.target.dataset && e.target.dataset.f) e.target.dispatchEvent(new Event('input', { bubbles: true })); });
 document.addEventListener('click', e => {
   const d = e.target.closest('[data-del]');
-  if (d) { const [l, i] = d.dataset.del.split(':'); listOf(l).splice(+i, 1); renderCfg(); return; }
+  if (d) {
+    const p = d.dataset.del.split(':');
+    if (p.length === 3) { const g = listOf(p[0])[+p[1]]; if (g && g.AnyOf) g.AnyOf.splice(+p[2], 1); }
+    else listOf(p[0]).splice(+p[1], 1);
+    renderCfg(); return;
+  }
+  const ao = e.target.closest('[data-addopt]');
+  if (ao) { const g = ensureCfg().YOU[+ao.dataset.addopt]; if (g && g.AnyOf) g.AnyOf.push({ Name: '', Amount: 1, Version: 'Regular', Potion: 'None' }); renderCfg(); return; }
   const a = e.target.closest('[data-add]');
   if (a) { const l = a.dataset.add;
     listOf(l).push({ Name: '', Amount: 1, Version: l === 'THEM' ? 'Any' : 'Regular', Potion: l === 'THEM' ? 'Any' : 'None' }); renderCfg(); return; }
+});
+$('addGroup').onclick = () => {
+  ensureCfg().YOU.push({ AnyOf: [{ Name: '', Amount: 1, Version: 'Regular', Potion: 'None' }, { Name: '', Amount: 1, Version: 'Regular', Potion: 'None' }], Optional: true });
+  renderCfg();
+};
+document.addEventListener('change', e => {
+  const g = e.target.closest && e.target.closest('[data-gopt]');
+  if (g) { const grp = ensureCfg().YOU[+g.dataset.gopt]; if (grp) grp.Optional = g.checked; }
 });
 $('addOffer').onclick = () => { ensureCfg().THEM.push({ Name: 'Open Offer' }); renderCfg(); };
 $('cActive').onchange = e => { ensureCfg().Paused = !e.target.checked; };
@@ -624,12 +658,23 @@ async function loadCfg() {
 }
 $('reloadCfg').onclick = () => { S.cfg = null; S.cfgLoaded = false; loadCfg(); };
 
-function cleanRows(list) { return list.filter(r => String(r.Name || '').trim()).map(r => isOffer(r.Name) ? { Name: 'Open Offer' } : { Name: r.Name.trim(), Amount: +r.Amount || 1, Version: r.Version, Potion: r.Potion }); }
+function cleanItem(r) { return isOffer(r.Name) ? { Name: 'Open Offer' } : { Name: r.Name.trim(), Amount: +r.Amount || 1, Version: r.Version, Potion: r.Potion }; }
+function cleanRows(list) {
+  const out = [];
+  for (const r of list) {
+    if (r && r.AnyOf) {
+      const opts = r.AnyOf.filter(o => String(o.Name || '').trim()).map(cleanItem);
+      if (opts.length) out.push({ AnyOf: opts, Optional: r.Optional !== false });
+    } else if (r && String(r.Name || '').trim()) out.push(cleanItem(r));
+  }
+  return out;
+}
+const youMax = rows => rows.reduce((a, r) => a + (r.AnyOf ? Math.max(0, ...r.AnyOf.map(o => o.Amount)) : r.Amount), 0);
 function buildBody(c) {
   const body = { YOU: cleanRows(c.YOU), THEM: cleanRows(c.THEM), AutoAccept: c.AutoAccept, Paused: c.Paused,
     Webhook: c.Webhook || '' };
   if (!body.YOU.length || !body.THEM.length) return 'YOU dan THEM minimal berisi satu item.';
-  if (body.YOU.reduce((a, r) => a + r.Amount, 0) > 18) return 'Total item YOU maksimal 18.';
+  if (youMax(body.YOU) > 18) return 'Total item YOU maksimal 18 (dihitung dengan opsi grup terbesar).';
   return body;
 }
 function cfgTargets() { return S.mode === 'mass' ? [...S.mass] : (S.acct ? [S.acct] : []); }
@@ -641,7 +686,7 @@ async function loadTemplates() {
   try { S.templates = (await api('/templates')) || {}; } catch {}
   renderTemplates();
 }
-const rowsTxt = rows => normList(rows).map(r => isOffer(r.Name) ? 'Open Offer' : `${r.Amount || 1}× ${r.Name}`).join(', ') || '–';
+const rowsTxt = rows => normList(rows).map(r => r.AnyOf ? '(' + normList(r.AnyOf).map(o => `${o.Amount || 1}× ${o.Name}`).join(' atau ') + ')' : isOffer(r.Name) ? 'Open Offer' : `${r.Amount || 1}× ${r.Name}`).join(', ') || '–';
 function renderTemplates() {
   const list = Object.entries(S.templates || {}).filter(([, t]) => t && t.config).sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
   $('tplList').innerHTML = list.length ? list.map(([id, t]) => {
