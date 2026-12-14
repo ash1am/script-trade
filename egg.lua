@@ -51,6 +51,7 @@ def("Points", "all")
 def("KeepPoints", 0)
 def("Tutorial", true)
 def("Remote", {})
+def("AcceptFrom", {})          -- akun utama: daftar username yang diterima, kosong = semua
 
 local STATE_FILE = "egg_hub_state_" .. LP.Name .. ".json"
 local ST = readJson(STATE_FILE) or {}
@@ -479,10 +480,30 @@ end
 ---------------------------------------------------------------- trade
 local Trade = remote("Trade")
 local tState, tClosed, tDone = nil, false, false
+local function allowedSender(userId)
+    local list = C.AcceptFrom
+    if type(list) ~= "table" or #list == 0 then return true end
+    local p = Players:GetPlayerByUserId(userId)
+    if not p then return false end
+    for _, n in ipairs(list) do
+        if tostring(n):lower() == p.Name:lower() then return true end
+    end
+    return false
+end
 if Trade then
-    Trade.OnClientEvent:Connect(function(kind, data)
+    Trade.OnClientEvent:Connect(function(kind, data, extra)
         if kind == "state" and type(data) == "table" then tState = data
-        elseif kind == "closed" then tClosed = true; tState = nil end
+        elseif kind == "closed" then tClosed = true; tState = nil
+        elseif kind == "requested" and C.Role == "main" and tonumber(data) then
+            local p = Players:GetPlayerByUserId(data)
+            if allowedSender(data) then
+                log("Terima request trade dari " .. (p and p.Name or tostring(data)))
+                task.wait(0.3)
+                pcall(Trade.FireServer, Trade, "answer", data, true)
+            else
+                log("Abaikan request dari " .. (p and p.Name or tostring(data)))
+            end
+        end
     end)
 end
 do
@@ -670,11 +691,20 @@ end
 
 local function mainFlow()
     setPhase("main", "Akun utama")
-    log("Mode akun utama: melapor server ke web, auto-ready trade points")
+    log("Mode akun utama: auto-accept request + auto-ready trade masuk")
     while alive() do
         if Trade and tState and tState.partner and not tState.readyMine then
             local theirs = type(tState.theirs) == "table" and tState.theirs or {}
-            if (tonumber(theirs.points) or 0) > 0 then
+            local mine = type(tState.mine) == "table" and tState.mine or {}
+            local function hasStuff(t)
+                if (tonumber(t.points) or 0) > 0 or (tonumber(t.chocolate) or 0) > 0 then return true end
+                for _, k in ipairs({ "pets", "eggs", "fruits" }) do
+                    if type(t[k]) == "table" and next(t[k]) ~= nil then return true end
+                end
+                return false
+            end
+            -- hanya ready kalau pihak lain memberi sesuatu dan akun utama tidak memberi apa pun
+            if hasStuff(theirs) and not hasStuff(mine) then
                 local partner = Players:GetPlayerByUserId(tState.partner)
                 local pts = tonumber(theirs.points) or 0
                 log("Terima " .. pts .. " points dari " .. (partner and partner.Name or tState.partner) .. ", ready")
