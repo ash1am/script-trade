@@ -507,6 +507,7 @@ local function runTutorial()
     end
     local fed, took = false, false
     local needFruit = not picked
+    local plantTries = 0
     local t0, lastDump = tick(), 0
     while alive() and not hatched and tick() - t0 < 150 do
         local hatchP, takeP, feedP, plantP
@@ -523,10 +524,11 @@ local function runTutorial()
             for _, d in ipairs(plotPrompts()) do table.insert(names, d.ActionText) end
             log("Prompt di plot: " .. (#names > 0 and table.concat(names, ", ") or "(tidak ada)"))
         end
-        if plantP then
-            log("Tanam telur di inkubator")
+        if plantP and (took or plantTries < 2) and plantTries < 6 then
+            plantTries = plantTries + 1
+            log("Tanam telur (" .. plantTries .. ")")
             firePrompt(plantP)
-            task.wait(2)
+            task.wait(3)
         elseif hatchP then
             log("Hatch telur")
             firePrompt(hatchP)
@@ -536,7 +538,7 @@ local function runTutorial()
             firePrompt(takeP)
             took = true
             task.wait(1.5)
-        elseif not feedP and not takeP and not hatchP and needFruit and tick() - t0 > 8 then
+        elseif not feedP and not takeP and not hatchP and not took and needFruit and tick() - t0 > 8 then
             log("Inkubator butuh buah, ke pohon dulu")
             break
         elseif feedP and not fed and not took then
