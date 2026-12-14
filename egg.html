@@ -49,6 +49,15 @@ th{font-size:13px;color:var(--mute)}
 td.num{font-variant-numeric:tabular-nums;text-align:right}
 h2{font-size:22px;padding-block:8px 12px}
 .ok{color:var(--emk);font-weight:600}.no{color:var(--bad);font-weight:600}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding-bottom:12px}
+.chip{min-height:36px;padding:4px 12px;border-radius:999px;border:1.5px solid var(--line);background:var(--bg);font-weight:600;font-size:14px;cursor:pointer}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip small{font-weight:400;opacity:.75;margin-left:4px}
+.bar input{max-width:240px;min-height:36px}
+.sep{width:1px;height:24px;background:var(--line)}
+tr.acc{cursor:pointer}tr.acc:hover td{background:var(--card)}
+tr.det td{background:var(--card)}
+.mini{display:inline-flex;align-items:center;gap:6px}
 </style>
 </head>
 <body>
@@ -68,7 +77,15 @@ h2{font-size:22px;padding-block:8px 12px}
 <main class="wrap">
   <div class="sum" id="sum"></div>
   <h2>Akun</h2>
-  <div class="grid" id="grid"><p class="muted">Akun muncul setelah script Egg Hub berjalan dengan Remote terisi.</p></div>
+  <div class="bar" id="statusBar"></div>
+  <div class="bar" id="phaseBar"></div>
+  <div class="bar">
+    <input id="q" type="search" placeholder="Cari nama akun" autocomplete="off" aria-label="Cari nama akun">
+    <span class="sep"></span>
+    <button class="chip" type="button" id="viewTable" aria-pressed="true">Tabel</button>
+    <button class="chip" type="button" id="viewCards" aria-pressed="false">Kartu</button>
+  </div>
+  <div id="list" style="padding-bottom:24px"><p class="muted">Akun muncul setelah script Egg Hub berjalan dengan Remote terisi.</p></div>
   <h2>Riwayat trade</h2>
   <div style="overflow-x:auto;padding-bottom:40px"><table>
     <thead><tr><th>Waktu</th><th>Akun</th><th>Arah</th><th style="text-align:right">Points</th><th>Hasil</th></tr></thead>
@@ -82,8 +99,10 @@ const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store = { get(k){ try { return localStorage.getItem(k) } catch { return null } }, set(k,v){ try { localStorage.setItem(k,v) } catch {} } };
 const S = { url: store.get('tb_url') || '', key: store.get('tb_key') || '' };
-const PHASE = { mulai:'Mulai', tutorial:'Tutorial', join_private:'Masuk private server', trading:'Trade', ke_public:'Pindah ke public', afk:'AFK', main:'Akun utama' };
+const PHASE = { mulai:'Mulai', tutorial:'Tutorial', join_private:'Masuk private server', ready:'Siap trade', trading:'Trade', ke_public:'Pindah ke public', afk:'AFK', main:'Akun utama' };
 const ONLINE = 45, HIDE = 86400;
+const F = { status: store.get('eg_status') || 'online', phase: 'all', q: '', view: store.get('eg_view') || 'table', open: null };
+let LAST = null;
 
 async function api(path, method = 'GET', body) {
   const base = S.url.replace(/\/+$/, '');
@@ -182,8 +201,8 @@ async function load() {
     ['Points terkirim hari ini', fmt(sentToday)], ['Total points terkirim', fmt(sent)], ['Sisa points di pengirim', fmt(pts)]
   ].map(([l, v]) => `<div class="tile"><b>${v}</b><span>${l}</span></div>`).join('');
 
-  $('grid').innerHTML = names.length ? names.map(n => card(n, bots[n], now)).join('') : '<p class="muted">Belum ada akun aktif dalam 24 jam terakhir.</p>';
-  $('grid').querySelectorAll('[data-retrade]').forEach(b => b.onclick = () => retrade(b.dataset.retrade, b));
+  LAST = { bots, names, now };
+  renderList();
 
   hist.sort((a, z) => (z.t || 0) - (a.t || 0));
   $('hist').innerHTML = hist.length ? hist.slice(0, 100).map(h => `<tr>
@@ -193,6 +212,57 @@ async function load() {
     <td>${h.ok ? '<span class="ok">Berhasil</span>' : '<span class="no">Gagal</span> <span class="muted">' + esc(h.reason || '') + '</span>'}</td></tr>`).join('')
     : '<tr><td colspan="5" class="muted">Belum ada trade.</td></tr>';
 }
+
+function isOn(st, now) { return now - ((st || {}).updated || 0) < ONLINE; }
+
+function renderList() {
+  if (!LAST) return;
+  const { bots, names, now } = LAST;
+  const all = names.map(n => ({ n, st: bots[n].state || {} }));
+  const cnt = { online: 0, offline: 0, all: all.length };
+  all.forEach(a => cnt[isOn(a.st, now) ? 'online' : 'offline']++);
+  $('statusBar').innerHTML = [['online', 'Online'], ['offline', 'Offline'], ['all', 'Semua']]
+    .map(([k, l]) => `<button class="chip" type="button" data-st="${k}" aria-pressed="${F.status === k}">${l}<small>${cnt[k]}</small></button>`).join('');
+  const byStatus = all.filter(a => F.status === 'all' || (F.status === 'online') === isOn(a.st, now));
+  const pc = {};
+  byStatus.forEach(a => { const p = a.st.phase || '–'; pc[p] = (pc[p] || 0) + 1; });
+  if (F.phase !== 'all' && !pc[F.phase]) F.phase = 'all';
+  $('phaseBar').innerHTML = `<button class="chip" type="button" data-ph="all" aria-pressed="${F.phase === 'all'}">Semua tahap<small>${byStatus.length}</small></button>` +
+    Object.entries(pc).sort((a, z) => z[1] - a[1]).map(([p, k]) =>
+      `<button class="chip" type="button" data-ph="${esc(p)}" aria-pressed="${F.phase === p}">${esc(PHASE[p] || p)}<small>${k}</small></button>`).join('');
+  const q = F.q.trim().toLowerCase();
+  const rows = byStatus.filter(a => (F.phase === 'all' || (a.st.phase || '–') === F.phase) && (!q || (a.st.name || a.n).toLowerCase().includes(q)));
+  $('viewTable').setAttribute('aria-pressed', F.view === 'table');
+  $('viewCards').setAttribute('aria-pressed', F.view === 'cards');
+
+  if (!rows.length) { $('list').innerHTML = '<p class="muted">Tidak ada akun untuk filter ini.</p>'; }
+  else if (F.view === 'cards') {
+    $('list').innerHTML = `<div class="grid">${rows.slice(0, 120).map(a => card(a.n, bots[a.n], now)).join('')}</div>` +
+      (rows.length > 120 ? `<p class="muted">Menampilkan 120 dari ${rows.length}. Pakai filter atau pencarian.</p>` : '');
+  } else {
+    $('list').innerHTML = `<div style="overflow-x:auto"><table><thead><tr><th>Akun</th><th>Status</th><th>Tahap</th><th>Server</th><th style="text-align:right">Points</th><th>Tutorial</th><th>Trade</th><th>Update</th></tr></thead><tbody>` +
+      rows.map(a => {
+        const st = a.st, on = isOn(st, now);
+        const main = `<tr class="acc" data-open="${esc(a.n)}"><td><span class="mini"><span class="dot ${on ? 'on' : ''}"></span><b>${esc(st.name || a.n)}</b>${st.role === 'main' ? ' <span class="tag main">Utama</span>' : ''}</span></td>
+          <td>${on ? 'Online' : 'Offline'}</td><td>${esc(PHASE[st.phase] || st.phase || '–')}</td>
+          <td>${st.private ? 'Private' : 'Public'} · ${st.players ?? '–'}</td><td class="num">${fmt(st.points)}</td>
+          <td>${st.tutorialDone ? 'Selesai' : 'Belum'}</td><td>${st.traded ? 'Sudah' : 'Belum'}</td><td class="muted">${ago(st.updated)}</td></tr>`;
+        const det = F.open === a.n ? `<tr class="det"><td colspan="8">${card(a.n, bots[a.n], now)}</td></tr>` : '';
+        return main + det;
+      }).join('') + '</tbody></table></div>';
+  }
+  $('list').querySelectorAll('[data-retrade]').forEach(b => b.onclick = e => { e.stopPropagation(); retrade(b.dataset.retrade, b); });
+  $('list').querySelectorAll('[data-open]').forEach(r => r.onclick = () => { F.open = F.open === r.dataset.open ? null : r.dataset.open; renderList(); });
+}
+
+document.addEventListener('click', e => {
+  const st = e.target.closest('[data-st]'), ph = e.target.closest('[data-ph]');
+  if (st) { F.status = st.dataset.st; F.phase = 'all'; store.set('eg_status', F.status); renderList(); }
+  if (ph) { F.phase = ph.dataset.ph; renderList(); }
+});
+$('q').addEventListener('input', e => { F.q = e.target.value; renderList(); });
+$('viewTable').onclick = () => { F.view = 'table'; store.set('eg_view', 'table'); renderList(); };
+$('viewCards').onclick = () => { F.view = 'cards'; store.set('eg_view', 'cards'); renderList(); };
 
 load();
 setInterval(load, 5000);
