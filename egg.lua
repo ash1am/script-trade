@@ -494,7 +494,7 @@ if Trade then
     Trade.OnClientEvent:Connect(function(kind, data, extra)
         if kind == "state" and type(data) == "table" then tState = data
         elseif kind == "closed" then tClosed = true; tState = nil
-        elseif kind == "requested" and C.Role == "main" and tonumber(data) then
+        elseif kind == "requested" and tonumber(data) then
             local p = Players:GetPlayerByUserId(data)
             if allowedSender(data) then
                 log("Terima request trade dari " .. (p and p.Name or tostring(data)))
@@ -541,9 +541,14 @@ local function sendPoints(target)
 
     local tr = target.Character and target.Character:FindFirstChild("HumanoidRootPart")
     if tr then goTo(tr.Position) end
-    tState, tClosed, tDone = nil, false, false
-    log("Request trade ke " .. target.Name)
-    pcall(Trade.FireServer, Trade, "request", target.UserId)
+    tClosed, tDone = false, false
+    if tState and tState.partner == target.UserId then
+        log("Trade dari " .. target.Name .. " sudah terbuka")
+    else
+        tState = nil
+        log("Request trade ke " .. target.Name)
+        pcall(Trade.FireServer, Trade, "request", target.UserId)
+    end
     if not waitUntil(function() return tState ~= nil and tState.partner == target.UserId end, 30) then
         return false, "request tidak diterima"
     end
@@ -689,35 +694,43 @@ local function senderFlow()
     end
 end
 
+-- auto-ready aman untuk semua akun: hanya ready kalau menerima barang dan tidak memberi apa pun
+local function hasStuff(t)
+    if type(t) ~= "table" then return false end
+    if (tonumber(t.points) or 0) > 0 or (tonumber(t.chocolate) or 0) > 0 then return true end
+    for _, k in ipairs({ "pets", "eggs", "fruits" }) do
+        if type(t[k]) == "table" and next(t[k]) ~= nil then return true end
+    end
+    return false
+end
+if Trade then
+    task.spawn(function()
+        local lastReady = 0
+        while alive() do
+            local st = tState
+            if st and st.partner and not st.readyMine and tick() - lastReady > 2
+                and hasStuff(st.theirs) and not hasStuff(st.mine) then
+                lastReady = tick()
+                local partner = Players:GetPlayerByUserId(st.partner)
+                local pts = type(st.theirs) == "table" and tonumber(st.theirs.points) or 0
+                log("Menerima barang dari " .. (partner and partner.Name or tostring(st.partner)) .. ", ready")
+                pcall(Trade.FireServer, Trade, "ready", true, { chocolate = 0, points = 0 })
+                task.spawn(function()
+                    tDone = false
+                    if waitUntil(function() return tDone end, 30) then
+                        addTrade({ from = partner and partner.Name or tostring(st.partner), points = pts, ok = true })
+                    end
+                end)
+            end
+            task.wait(0.5)
+        end
+    end)
+end
+
 local function mainFlow()
     setPhase("main", "Akun utama")
-    log("Mode akun utama: auto-accept request + auto-ready trade masuk")
-    while alive() do
-        if Trade and tState and tState.partner and not tState.readyMine then
-            local theirs = type(tState.theirs) == "table" and tState.theirs or {}
-            local mine = type(tState.mine) == "table" and tState.mine or {}
-            local function hasStuff(t)
-                if (tonumber(t.points) or 0) > 0 or (tonumber(t.chocolate) or 0) > 0 then return true end
-                for _, k in ipairs({ "pets", "eggs", "fruits" }) do
-                    if type(t[k]) == "table" and next(t[k]) ~= nil then return true end
-                end
-                return false
-            end
-            -- hanya ready kalau pihak lain memberi sesuatu dan akun utama tidak memberi apa pun
-            if hasStuff(theirs) and not hasStuff(mine) then
-                local partner = Players:GetPlayerByUserId(tState.partner)
-                local pts = tonumber(theirs.points) or 0
-                log("Terima " .. pts .. " points dari " .. (partner and partner.Name or tState.partner) .. ", ready")
-                pcall(Trade.FireServer, Trade, "ready", true, { chocolate = 0, points = 0 })
-                local done = waitUntil(function() return tDone or tClosed end, 30)
-                if done and tDone then
-                    addTrade({ from = partner and partner.Name or tostring(tState and tState.partner or "?"), points = pts, ok = true })
-                end
-                tDone, tClosed = false, false
-            end
-        end
-        task.wait(0.5)
-    end
+    log("Mode akun utama: auto-accept semua request + auto-ready trade masuk")
+    while alive() do task.wait(2) end
 end
 
 local okMain, err = xpcall(function()
