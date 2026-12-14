@@ -1,0 +1,701 @@
+-- Egg Hub - Tebang Pohon dan Tumbuhkan Telur
+-- Alur akun pengirim: tutorial -> masuk private server -> trade points ke akun utama -> pindah public server -> AFK
+-- Akun utama (Role = "main"): melapor server ke web, auto-ready saat menerima trade points.
+-- Status dikirim ke Firebase untuk halaman trackstat (egg.html).
+
+local SCRIPT_URL = "https://raw.githubusercontent.com/ash1am/script-trade/main/egg.lua"
+local CFG_FILE = "egg_hub_config.json"
+
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local SG = game:GetService("StarterGui")
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+local LP = Players.LocalPlayer
+
+if getgenv().EggHubRunning then
+    getgenv().EggHubRunning.stop = true
+end
+local RUN = { stop = false }
+getgenv().EggHubRunning = RUN
+
+local function notify(t)
+    pcall(function() SG:SetCore("SendNotification", { Title = "Egg Hub", Text = t, Duration = 5 }) end)
+end
+
+---------------------------------------------------------------- config (tetap ada setelah teleport)
+local function readJson(file)
+    if not (isfile and readfile) then return nil end
+    local ok, res = pcall(function()
+        if not isfile(file) then return nil end
+        return HttpService:JSONDecode(readfile(file))
+    end)
+    return ok and res or nil
+end
+local function writeJson(file, data)
+    if writefile then pcall(writefile, file, HttpService:JSONEncode(data)) end
+end
+
+local C = getgenv().EggHub
+if type(C) == "table" then
+    writeJson(CFG_FILE, C)
+else
+    C = readJson(CFG_FILE) or {}
+    getgenv().EggHub = C
+end
+local function def(k, v) if C[k] == nil then C[k] = v end end
+def("Role", "sender")          -- "sender" atau "main"
+def("MainUser", "8ZT4Y6")
+def("PrivateLink", "")
+def("Points", "all")
+def("KeepPoints", 0)
+def("Tutorial", true)
+def("Remote", {})
+
+local STATE_FILE = "egg_hub_state_" .. LP.Name .. ".json"
+local ST = readJson(STATE_FILE) or {}
+local function saveState() writeJson(STATE_FILE, ST) end
+
+local queueTp = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+if queueTp then
+    pcall(queueTp, 'repeat task.wait() until game:IsLoaded() task.wait(3) loadstring(game:HttpGet("' .. SCRIPT_URL .. '"))()')
+end
+
+---------------------------------------------------------------- panel
+local gui = Instance.new("ScreenGui")
+gui.Name = "EggHubPanel"
+gui.ResetOnSpawn = false
+do
+    local holder
+    pcall(function() holder = gethui and gethui() end)
+    if not holder then pcall(function() holder = game:GetService("CoreGui") end) end
+    pcall(function()
+        local old = holder and holder:FindFirstChild("EggHubPanel")
+        if old then old:Destroy() end
+    end)
+    local ok = pcall(function() gui.Parent = holder end)
+    if not ok or not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
+end
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 340, 0, 240)
+frame.Position = UDim2.new(0, 10, 0.3, 0)
+frame.BackgroundColor3 = Color3.fromRGB(20, 20, 24)
+frame.BackgroundTransparency = 0.1
+frame.Active = true
+frame.Draggable = true
+frame.Parent = gui
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -70, 0, 26)
+title.Position = UDim2.new(0, 8, 0, 0)
+title.BackgroundTransparency = 1
+title.TextColor3 = Color3.fromRGB(120, 220, 140)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 14
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Text = "Egg Hub"
+title.Parent = frame
+local stopBtn = Instance.new("TextButton")
+stopBtn.Size = UDim2.new(0, 56, 0, 22)
+stopBtn.Position = UDim2.new(1, -62, 0, 2)
+stopBtn.BackgroundColor3 = Color3.fromRGB(170, 50, 50)
+stopBtn.TextColor3 = Color3.new(1, 1, 1)
+stopBtn.Font = Enum.Font.GothamBold
+stopBtn.TextSize = 12
+stopBtn.Text = "Stop"
+stopBtn.Parent = frame
+local label = Instance.new("TextLabel")
+label.Size = UDim2.new(1, -16, 1, -32)
+label.Position = UDim2.new(0, 8, 0, 28)
+label.BackgroundTransparency = 1
+label.TextColor3 = Color3.new(1, 1, 1)
+label.Font = Enum.Font.Code
+label.TextSize = 12
+label.TextWrapped = true
+label.TextXAlignment = Enum.TextXAlignment.Left
+label.TextYAlignment = Enum.TextYAlignment.Top
+label.Text = ""
+label.Parent = frame
+
+local lines, recentLog = {}, {}
+local function log(s)
+    local line = os.date("%H:%M:%S") .. " " .. s
+    table.insert(lines, 1, line)
+    while #lines > 12 do table.remove(lines) end
+    label.Text = table.concat(lines, "\n")
+    table.insert(recentLog, 1, line)
+    while #recentLog > 30 do table.remove(recentLog) end
+end
+stopBtn.MouseButton1Click:Connect(function()
+    RUN.stop = true
+    title.Text = "Dihentikan"
+    title.TextColor3 = Color3.fromRGB(230, 90, 90)
+end)
+local function alive() return not RUN.stop end
+
+local phase = "mulai"
+local function setPhase(p, text)
+    phase = p
+    title.Text = "Egg Hub: " .. (text or p)
+end
+
+---------------------------------------------------------------- helpers game
+local function remote(name)
+    local eg = RS:FindFirstChild("EggGame")
+    local f = eg and eg:FindFirstChild("Remotes")
+    local r = f and f:FindFirstChild(name)
+    if r then return r end
+    for _, d in ipairs(RS:GetDescendants()) do
+        if d.Name == name and (d:IsA("RemoteEvent") or d:IsA("RemoteFunction")) then return d end
+    end
+end
+local function hrp()
+    local c = LP.Character or LP.CharacterAdded:Wait()
+    return c:WaitForChild("HumanoidRootPart", 10)
+end
+local function posOf(inst)
+    if not inst then return nil end
+    if inst:IsA("BasePart") then return inst.Position end
+    if inst:IsA("Model") then return inst:GetPivot().Position end
+    if inst:IsA("Attachment") then return inst.WorldPosition end
+    local p = inst:FindFirstAncestorWhichIsA("BasePart")
+    return p and p.Position
+end
+local function goTo(pos)
+    local r = hrp()
+    if r and pos then
+        r.CFrame = CFrame.new(pos + Vector3.new(0, 3, 4))
+        task.wait(0.5)
+    end
+end
+local function firePrompt(p)
+    goTo(posOf(p.Parent))
+    if fireproximityprompt then
+        pcall(fireproximityprompt, p)
+    else
+        pcall(function()
+            p.HoldDuration = 0
+            p:InputHoldBegin()
+            task.wait(0.05)
+            p:InputHoldEnd()
+        end)
+    end
+end
+local function waitUntil(fn, timeout)
+    local t0 = tick()
+    while alive() and tick() - t0 < timeout do
+        if fn() then return true end
+        task.wait(0.25)
+    end
+    return false
+end
+local function isPrivate()
+    local ok, id = pcall(function() return game.PrivateServerId end)
+    return ok and id ~= nil and id ~= ""
+end
+
+---------------------------------------------------------------- statistik (points, cash, tas)
+local function numericStats()
+    local out = {}
+    for k, v in pairs(LP:GetAttributes()) do
+        if type(v) == "number" then out[k] = v end
+    end
+    local ls = LP:FindFirstChild("leaderstats")
+    if ls then
+        for _, d in ipairs(ls:GetChildren()) do
+            if d:IsA("IntValue") or d:IsA("NumberValue") then out[d.Name] = d.Value
+            elseif d:IsA("StringValue") then out[d.Name] = tonumber((d.Value:gsub("[^%d%.]", ""))) end
+        end
+    end
+    return out
+end
+local function pick(stats, words)
+    for k, v in pairs(stats) do
+        local kl = k:lower()
+        for _, w in ipairs(words) do
+            if kl:find(w) then return v end
+        end
+    end
+end
+local function getPoints() return pick(numericStats(), { "point" }) end
+local function getCash() return pick(numericStats(), { "cash", "money", "coin" }) end
+
+local function readBag()
+    -- mencari folder isi tas di dalam objek pemain (bentuk data game belum dipastikan)
+    local bag = {}
+    for _, folderName in ipairs({ "Eggs", "Pets", "Fruits", "Inventory", "Backpack" }) do
+        local f = LP:FindFirstChild(folderName)
+        if f then
+            for _, it in ipairs(f:GetChildren()) do
+                local key = folderName .. ": " .. it.Name
+                local n = 1
+                if it:IsA("IntValue") or it:IsA("NumberValue") then n = it.Value end
+                bag[key] = (bag[key] or 0) + n
+            end
+        end
+    end
+    return bag
+end
+
+local function debugInfo()
+    local kids, attrs = {}, {}
+    for _, c in ipairs(LP:GetChildren()) do table.insert(kids, c.Name .. " (" .. c.ClassName .. ")") end
+    for k, v in pairs(LP:GetAttributes()) do attrs[k] = tostring(v) end
+    return { children = kids, attributes = attrs }
+end
+
+---------------------------------------------------------------- Firebase
+local httpRequest = (syn and syn.request) or request or http_request or (fluxus and fluxus.request)
+local R = C.Remote or {}
+local fbOn = httpRequest and type(R.Url) == "string" and R.Url ~= "" and type(R.Key) == "string" and #R.Key >= 32
+local base = fbOn and (R.Url:gsub("/+$", "") .. "/" .. R.Key .. "/egg") or nil
+local function call(method, path, body)
+    if not fbOn then return false end
+    local ok, res = pcall(function()
+        return httpRequest({
+            Url = base .. path .. ".json",
+            Method = method,
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = body ~= nil and HttpService:JSONEncode(body) or nil,
+        })
+    end)
+    if not ok or type(res) ~= "table" then return false end
+    local code = tonumber(res.StatusCode) or 0
+    if code < 200 or code >= 300 then return false end
+    if type(res.Body) == "string" and res.Body ~= "" and res.Body ~= "null" then
+        local ok2, data = pcall(function() return HttpService:JSONDecode(res.Body) end)
+        if ok2 then return true, data end
+    end
+    return true, nil
+end
+local function fbKey(s) return (tostring(s):gsub("[%.%$#%[%]/]", "_")) end
+local ME = fbKey(LP.Name)
+
+local lastTeleportError = nil
+local function pushState()
+    local now = os.time()
+    call("PUT", "/index/" .. ME, now)
+    call("PUT", "/bots/" .. ME .. "/state", {
+        name = LP.Name,
+        userId = LP.UserId,
+        role = C.Role,
+        phase = phase,
+        private = isPrivate(),
+        jobId = game.JobId,
+        placeId = game.PlaceId,
+        players = #Players:GetPlayers(),
+        points = getPoints(),
+        cash = getCash(),
+        stats = numericStats(),
+        bag = readBag(),
+        traded = ST.traded == true,
+        tradedAt = ST.tradedAt,
+        tutorialDone = ST.tutorialDone == true,
+        teleportError = lastTeleportError,
+        log = recentLog,
+        debug = debugInfo(),
+        updated = now,
+    })
+end
+local function addTrade(entry)
+    entry.t = os.time()
+    call("POST", "/bots/" .. ME .. "/trades", entry)
+end
+
+if fbOn then
+    task.spawn(function()
+        while alive() do
+            pcall(pushState)
+            task.wait(15)
+        end
+    end)
+    -- perintah dari web
+    task.spawn(function()
+        while alive() do
+            local ok, cmd = call("GET", "/bots/" .. ME .. "/commands")
+            if ok and type(cmd) == "table" then
+                call("DELETE", "/bots/" .. ME .. "/commands")
+                if cmd.retrade then
+                    ST.traded = false
+                    saveState()
+                    log("Web: trade diulang")
+                    RUN.retrade = true
+                end
+            end
+            task.wait(5)
+        end
+    end)
+else
+    log("Web nonaktif (Remote.Url/Key belum diisi atau executor tanpa request)")
+end
+
+TeleportService.TeleportInitFailed:Connect(function(player, result, msg)
+    if player == LP then
+        lastTeleportError = tostring(result) .. ": " .. tostring(msg)
+        log("Teleport gagal: " .. lastTeleportError)
+    end
+end)
+
+---------------------------------------------------------------- anti AFK
+pcall(function()
+    local VU = game:GetService("VirtualUser")
+    LP.Idled:Connect(function()
+        VU:CaptureController()
+        VU:ClickButton2(Vector2.new())
+    end)
+end)
+
+---------------------------------------------------------------- tutorial
+local function runTutorial()
+    setPhase("tutorial", "Tutorial")
+    local fell, picked, hatched = false, false, false
+    local conns = {}
+    local function on(name, fn)
+        local r = remote(name)
+        if r and r:IsA("RemoteEvent") then table.insert(conns, r.OnClientEvent:Connect(fn)) end
+    end
+    on("TreeFell", function(_, who) if who == LP then fell = true end end)
+    on("Notify", function(msg) if type(msg) == "string" and msg:lower():find("secured") then picked = true end end)
+    on("HatchReveal", function(info)
+        if type(info) == "table" and (info.owner == nil or info.owner == LP.UserId) then hatched = true end
+    end)
+    local function cleanup() for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end end
+
+    local TreeChop = remote("TreeChop")
+    if not TreeChop then log("Remote TreeChop tidak ada") cleanup() return false end
+
+    local function nearestTree(skip)
+        local r = hrp()
+        local best, bd
+        for _, m in ipairs(workspace:GetDescendants()) do
+            if m:IsA("Model") and m.Name:match("Tree$") and not skip[m] and not m:IsDescendantOf(LP.Character) then
+                local p = posOf(m)
+                if p then
+                    local d = (p - r.Position).Magnitude
+                    if not bd or d < bd then best, bd = m, d end
+                end
+            end
+        end
+        return best
+    end
+
+    local treePos, skip = nil, {}
+    for attempt = 1, 4 do
+        if not alive() or fell then break end
+        local tree = nearestTree(skip)
+        if not tree then log("Pohon tidak ditemukan") break end
+        skip[tree] = true
+        treePos = posOf(tree)
+        log("Menebang " .. tree.Name .. " (" .. attempt .. ")")
+        goTo(treePos)
+        local t0 = tick()
+        while alive() and not fell and tick() - t0 < 25 do
+            pcall(TreeChop.FireServer, TreeChop, tree)
+            task.wait(0.35)
+        end
+    end
+    if not fell then log("Gagal menebang, pastikan kapak dipegang") cleanup() return false end
+    log("Pohon tumbang")
+
+    task.wait(1.5)
+    for _ = 1, 3 do
+        if not alive() or picked then break end
+        local gf = workspace:FindFirstChild("GroundFruits")
+        local list = {}
+        if gf then
+            for _, d in ipairs(gf:GetDescendants()) do
+                if d:IsA("ProximityPrompt") and d.Enabled then
+                    local p = posOf(d.Parent)
+                    if p and (not treePos or (p - treePos).Magnitude < 80) then table.insert(list, d) end
+                end
+            end
+        end
+        if #list == 0 then task.wait(1) end
+        for _, p in ipairs(list) do
+            if picked or not alive() then break end
+            firePrompt(p)
+            waitUntil(function() return picked end, 2.5)
+        end
+    end
+    log(picked and "Buah didapat" or "Buah belum terambil, lanjut")
+
+    local Travel = remote("Travel")
+    if Travel then pcall(Travel.FireServer, Travel, "Base") task.wait(2.5) end
+
+    local plots = workspace:FindFirstChild("Plots")
+    local plot
+    if plots then
+        for _, pl in ipairs(plots:GetChildren()) do
+            for _, v in pairs(pl:GetAttributes()) do
+                if v == LP.UserId or v == LP.Name then plot = pl end
+            end
+        end
+        if not plot then
+            local r, bd = hrp(), nil
+            for _, pl in ipairs(plots:GetChildren()) do
+                local p = posOf(pl)
+                if p then
+                    local d = (p - r.Position).Magnitude
+                    if not bd or d < bd then plot, bd = pl, d end
+                end
+            end
+        end
+    end
+    if not plot then log("Plot tidak ditemukan") cleanup() return false end
+
+    local fed, took = false, false
+    local t0 = tick()
+    while alive() and not hatched and tick() - t0 < 120 do
+        local hatchP, takeP, feedP
+        for _, d in ipairs(plot:GetDescendants()) do
+            if d:IsA("ProximityPrompt") and d.Enabled then
+                local a = (d.ActionText or ""):lower()
+                if a:find("hatch") then hatchP = d
+                elseif a:find("take egg") then takeP = d
+                elseif a:find("^feed") then feedP = d end
+            end
+        end
+        if hatchP then
+            log("Hatch telur")
+            firePrompt(hatchP)
+            waitUntil(function() return hatched end, 4)
+        elseif takeP and not took then
+            log("Ambil telur")
+            firePrompt(takeP)
+            took = true
+            task.wait(1.5)
+        elseif feedP and not fed then
+            log("Feed inkubator")
+            firePrompt(feedP)
+            fed = true
+            task.wait(1.5)
+        else
+            task.wait(1)
+        end
+    end
+    cleanup()
+    return hatched
+end
+
+---------------------------------------------------------------- trade
+local Trade = remote("Trade")
+local tState, tClosed, tDone = nil, false, false
+if Trade then
+    Trade.OnClientEvent:Connect(function(kind, data)
+        if kind == "state" and type(data) == "table" then tState = data
+        elseif kind == "closed" then tClosed = true; tState = nil end
+    end)
+end
+do
+    local N = remote("Notify")
+    if N then
+        N.OnClientEvent:Connect(function(msg)
+            if type(msg) ~= "string" then return end
+            local m = msg:lower()
+            if m:find("trade") then log("Game: " .. msg) end
+            if m:find("trade done") then tDone = true end
+        end)
+    end
+end
+
+local function findPlayer(name)
+    local want = tostring(name):lower()
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p.Name:lower() == want or p.DisplayName:lower() == want then return p end
+    end
+end
+
+local function sendPoints(target)
+    local amount
+    if C.Points == "all" then
+        local bal = getPoints()
+        if not bal then
+            log("Saldo points tidak terbaca, isi Points dengan angka")
+            return false, "saldo tidak terbaca"
+        end
+        amount = math.floor(bal - (tonumber(C.KeepPoints) or 0))
+    else
+        amount = math.floor(tonumber(C.Points) or 0)
+    end
+    if amount <= 0 then return false, "points kosong" end
+
+    local tr = target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+    if tr then goTo(tr.Position) end
+    tState, tClosed, tDone = nil, false, false
+    log("Request trade ke " .. target.Name)
+    pcall(Trade.FireServer, Trade, "request", target.UserId)
+    if not waitUntil(function() return tState ~= nil and tState.partner == target.UserId end, 30) then
+        return false, "request tidak diterima"
+    end
+    log("Trade terbuka, tawarkan " .. amount .. " points")
+    local offer = { pets = {}, chocolate = 0, fruits = {}, points = amount, eggs = {} }
+    pcall(Trade.FireServer, Trade, "offer", offer)
+    task.wait(0.6)
+    pcall(Trade.FireServer, Trade, "ready", true, { chocolate = 0, points = amount })
+    local t0, lastReady = tick(), tick()
+    while alive() and not tClosed and not tDone and tick() - t0 < 120 do
+        if tState and not tState.readyMine and tick() - lastReady > 3 then
+            lastReady = tick()
+            pcall(Trade.FireServer, Trade, "offer", offer)
+            task.wait(0.4)
+            pcall(Trade.FireServer, Trade, "ready", true, { chocolate = 0, points = amount })
+        end
+        task.wait(0.3)
+    end
+    waitUntil(function() return tDone end, 3)
+    if tDone then return true, amount end
+    return false, "trade tertutup tanpa selesai"
+end
+
+---------------------------------------------------------------- pindah server
+local function parseLink(link)
+    link = tostring(link or "")
+    local code = link:match("privateServerLinkCode=([%w%-_]+)")
+    if code then return code, "linkCode" end
+    code = link:match("[?&]code=([%w%-_]+)")
+    if code then return code, "shareCode" end
+    if link:match("^[%w%-_]+$") and #link > 10 then return link, "raw" end
+    return nil
+end
+
+local function mainServerInfo()
+    local ok, st = call("GET", "/bots/" .. fbKey(C.MainUser) .. "/state")
+    if ok and type(st) == "table" and st.jobId and st.updated and os.time() - st.updated < 90 then
+        return st
+    end
+end
+
+local function tryJoinPrivate()
+    local code, kind = parseLink(C.PrivateLink)
+    lastTeleportError = nil
+    -- cara 1: kode dari link private server
+    if code then
+        local ok, err = pcall(function()
+            TeleportService:TeleportToPrivateServer(game.PlaceId, code, { LP })
+        end)
+        if ok then
+            log("Teleport ke private server (" .. kind .. ")...")
+            task.wait(12)
+            if isPrivate() then return true end
+        else
+            lastTeleportError = "link: " .. tostring(err)
+            log("Cara link ditolak: " .. tostring(err):sub(1, 90))
+        end
+    end
+    -- cara 2: ikut server akun utama (JobId dari web)
+    local info = mainServerInfo()
+    if info and info.private then
+        log("Ikut server " .. C.MainUser .. "...")
+        local ok, err = pcall(function()
+            TeleportService:TeleportToPlaceInstance(info.placeId or game.PlaceId, info.jobId, LP)
+        end)
+        if not ok then
+            lastTeleportError = "jobId: " .. tostring(err)
+            log("Ikut akun utama gagal: " .. tostring(err):sub(1, 90))
+        end
+        task.wait(12)
+    elseif not code then
+        log("PrivateLink kosong dan akun utama belum melapor dari private server")
+    end
+    return isPrivate()
+end
+
+local function goPublic()
+    setPhase("ke_public", "Pindah ke public")
+    while alive() and isPrivate() do
+        log("Teleport ke public server...")
+        pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
+        task.wait(20)
+    end
+end
+
+---------------------------------------------------------------- alur utama
+local function senderFlow()
+    while alive() do
+        RUN.retrade = false
+        if not ST.traded then
+            if C.Tutorial and not ST.tutorialDone then
+                if runTutorial() then
+                    ST.tutorialDone = true
+                    saveState()
+                    log("Tutorial selesai")
+                end
+            end
+            if not alive() then return end
+
+            if not isPrivate() then
+                setPhase("join_private", "Masuk private server")
+                while alive() and not isPrivate() do
+                    if tryJoinPrivate() then break end
+                    log("Belum masuk, ulang 15 detik lagi")
+                    task.wait(15)
+                end
+            end
+            if not alive() then return end
+
+            setPhase("trading", "Trade ke " .. C.MainUser)
+            if not Trade then log("Remote Trade tidak ditemukan") return end
+            while alive() and not ST.traded do
+                local target = findPlayer(C.MainUser)
+                if not target then
+                    log("Menunggu " .. C.MainUser .. " di server ini...")
+                    task.wait(5)
+                else
+                    local ok, res = sendPoints(target)
+                    if ok then
+                        ST.traded, ST.tradedAt, ST.tutorialDone = true, os.time(), true
+                        saveState()
+                        log("BERHASIL kirim " .. res .. " points")
+                        notify("Trade selesai: " .. res .. " points")
+                        addTrade({ to = target.Name, points = res, ok = true })
+                        pcall(pushState)
+                    else
+                        log("Trade gagal: " .. tostring(res) .. ", ulang")
+                        addTrade({ to = target.Name, ok = false, reason = tostring(res) })
+                        if res == "saldo tidak terbaca" or res == "points kosong" then
+                            ST.traded = true -- tidak ada yang bisa dikirim, lanjut AFK
+                            saveState()
+                        end
+                        task.wait(5)
+                    end
+                end
+            end
+        end
+        if not alive() then return end
+        if isPrivate() then goPublic() end
+        setPhase("afk", "AFK di public server")
+        log("AFK (anti-AFK aktif)")
+        while alive() and not RUN.retrade do task.wait(2) end
+    end
+end
+
+local function mainFlow()
+    setPhase("main", "Akun utama")
+    log("Mode akun utama: melapor server ke web, auto-ready trade points")
+    while alive() do
+        if Trade and tState and tState.partner and not tState.readyMine then
+            local theirs = type(tState.theirs) == "table" and tState.theirs or {}
+            if (tonumber(theirs.points) or 0) > 0 then
+                local partner = Players:GetPlayerByUserId(tState.partner)
+                local pts = tonumber(theirs.points) or 0
+                log("Terima " .. pts .. " points dari " .. (partner and partner.Name or tState.partner) .. ", ready")
+                pcall(Trade.FireServer, Trade, "ready", true, { chocolate = 0, points = 0 })
+                local done = waitUntil(function() return tDone or tClosed end, 30)
+                if done and tDone then
+                    addTrade({ from = partner and partner.Name or tostring(tState and tState.partner or "?"), points = pts, ok = true })
+                end
+                tDone, tClosed = false, false
+            end
+        end
+        task.wait(0.5)
+    end
+end
+
+local okMain, err = xpcall(function()
+    log("Role: " .. tostring(C.Role) .. (isPrivate() and " | private server" or " | public server"))
+    if C.Role == "main" then mainFlow() else senderFlow() end
+end, debug.traceback)
+if not okMain then
+    notify("ERROR: " .. tostring(err):sub(1, 150))
+    log("ERROR: " .. tostring(err):sub(1, 200))
+    if writefile then pcall(writefile, "egg_hub_error.txt", tostring(err)) end
+end

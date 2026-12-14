@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Egg Trackstat</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#04140d);--ink:light-dark(#0b0b0b,#eaf6ef);--mute:light-dark(#5b6560,#9bb3a6);--em:#00a86b;--emk:light-dark(#00754b,#38d39a);--pk:light-dark(#ffd6e0,#3a1d26);--line:light-dark(#e4e8e6,#173327);--card:light-dark(#f6f8f7,#0a2018);--bad:light-dark(#c62e45,#ff7d92);--warn:light-dark(#a86400,#ffc46b)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Schibsted Grotesk",system-ui,sans-serif}
+h1,h2,h3{margin:0;line-height:1.15}
+button,input{font:inherit;color:inherit}
+input{min-height:44px;padding:8px 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);font-size:16px;width:100%}
+.btn{min-height:40px;padding:6px 14px;border-radius:10px;border:1.5px solid var(--ink);background:var(--bg);font-weight:600;cursor:pointer}
+.btn.pri{background:var(--em);border-color:var(--em);color:#fff}
+.btn.sm{min-height:32px;padding:3px 10px;font-size:13px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+.muted{color:var(--mute);font-size:14px}
+.top{background:var(--em);color:#fff}
+.top .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding-block:18px}
+.top h1{font-size:clamp(24px,4vw,38px);font-weight:800;flex:1 1 auto}
+.top a,.top .btn{color:#fff;border-color:#fff;background:transparent}
+.top a{font-weight:600}
+.conn{font-size:14px;display:flex;align-items:center;gap:8px}
+.dot{width:10px;height:10px;border-radius:50%;background:#9aa;flex:none;display:inline-block}
+.dot.on{background:#35e08d}.top .dot.on{background:#fff}
+.panel{background:var(--card);border-bottom:1.5px solid var(--line)}
+.panel .wrap{padding-block:20px;display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:end}
+.field{display:grid;gap:6px}.field label{font-weight:600;font-size:14px}
+.sum{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));padding-block:20px}
+.tile{background:var(--pk);border-radius:14px;padding:14px 16px}
+.tile b{display:block;font-size:28px;font-weight:800;font-variant-numeric:tabular-nums}
+.tile span{font-size:14px}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));padding-bottom:24px}
+.card{border:1.5px solid var(--line);border-radius:14px;padding:14px 16px;display:grid;gap:10px;align-content:start}
+.card h3{font-size:19px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tag{font-size:12px;font-weight:600;border-radius:999px;padding:2px 9px;background:var(--card);border:1px solid var(--line)}
+.tag.main{background:var(--em);color:#fff;border-color:var(--em)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:2px 14px;font-size:14px}
+.kv dt{color:var(--mute)}.kv dd{margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.err{color:var(--bad);font-size:13px;overflow-wrap:anywhere}
+details{font-size:13px}summary{cursor:pointer;font-weight:600}
+pre{margin:6px 0 0;padding:8px;border-radius:8px;background:var(--card);overflow:auto;max-height:220px;font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{font-size:13px;color:var(--mute)}
+td.num{font-variant-numeric:tabular-nums;text-align:right}
+h2{font-size:22px;padding-block:8px 12px}
+.ok{color:var(--emk);font-weight:600}.no{color:var(--bad);font-weight:600}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <h1>Egg Trackstat</h1>
+  <span class="conn"><span class="dot" id="connDot"></span><span id="connTxt">Belum tersambung</span></span>
+  <button class="btn" id="openConn" type="button">Koneksi</button>
+  <a href="./">Panel Adopt Me</a>
+</div></header>
+
+<section class="panel" id="connPanel" hidden><div class="wrap">
+  <div class="field"><label for="fUrl">URL database</label><input id="fUrl" autocomplete="off" placeholder="https://...firebasedatabase.app"></div>
+  <div class="field"><label for="fKey">Kunci</label><input id="fKey" type="password" autocomplete="off"></div>
+  <div><button class="btn pri" id="saveConn" type="button">Sambungkan</button></div>
+</div></section>
+
+<main class="wrap">
+  <div class="sum" id="sum"></div>
+  <h2>Akun</h2>
+  <div class="grid" id="grid"><p class="muted">Akun muncul setelah script Egg Hub berjalan dengan Remote terisi.</p></div>
+  <h2>Riwayat trade</h2>
+  <div style="overflow-x:auto;padding-bottom:40px"><table>
+    <thead><tr><th>Waktu</th><th>Akun</th><th>Arah</th><th style="text-align:right">Points</th><th>Hasil</th></tr></thead>
+    <tbody id="hist"><tr><td colspan="5" class="muted">Belum ada trade.</td></tr></tbody>
+  </table></div>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = { get(k){ try { return localStorage.getItem(k) } catch { return null } }, set(k,v){ try { localStorage.setItem(k,v) } catch {} } };
+const S = { url: store.get('tb_url') || '', key: store.get('tb_key') || '' };
+const PHASE = { mulai:'Mulai', tutorial:'Tutorial', join_private:'Masuk private server', trading:'Trade', ke_public:'Pindah ke public', afk:'AFK', main:'Akun utama' };
+const ONLINE = 45, HIDE = 86400;
+
+async function api(path, method = 'GET', body) {
+  const base = S.url.replace(/\/+$/, '');
+  const r = await fetch(`${base}/${encodeURIComponent(S.key)}/egg${path}.json`, {
+    method, headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+const fmt = n => {
+  if (n == null || isNaN(n)) return '–';
+  const u = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx'];
+  let i = 0, x = Number(n);
+  while (Math.abs(x) >= 1000 && i < u.length - 1) { x /= 1000; i++; }
+  return (i ? x.toFixed(x < 10 ? 2 : 1) : Math.round(x).toLocaleString('id-ID')) + u[i];
+};
+const ago = t => {
+  if (!t) return '–';
+  const s = Math.max(0, Math.floor(Date.now() / 1000 - t));
+  if (s < 60) return s + ' dtk lalu';
+  if (s < 3600) return Math.floor(s / 60) + ' mnt lalu';
+  if (s < 86400) return Math.floor(s / 3600) + ' jam lalu';
+  return Math.floor(s / 86400) + ' hari lalu';
+};
+const when = t => t ? new Date(t * 1000).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '–';
+
+function setConn(ok, txt) { $('connDot').classList.toggle('on', ok); $('connTxt').textContent = txt; }
+
+$('openConn').onclick = () => { const p = $('connPanel'); p.hidden = !p.hidden; $('fUrl').value = S.url; };
+$('saveConn').onclick = () => {
+  S.url = $('fUrl').value.trim(); S.key = $('fKey').value.trim();
+  store.set('tb_url', S.url); store.set('tb_key', S.key);
+  $('connPanel').hidden = true; load();
+};
+
+async function retrade(name, btn) {
+  btn.disabled = true;
+  try { await api(`/bots/${encodeURIComponent(name)}/commands`, 'PUT', { retrade: true }); btn.textContent = 'Terkirim'; }
+  catch (e) { btn.textContent = 'Gagal'; }
+  setTimeout(() => { btn.disabled = false; btn.textContent = 'Trade lagi'; }, 4000);
+}
+
+function card(name, b, now) {
+  const st = b.state || {};
+  const on = now - (st.updated || 0) < ONLINE;
+  const bag = st.bag && Object.keys(st.bag).length
+    ? Object.entries(st.bag).sort((a, z) => z[1] - a[1]).map(([k, v]) => `${esc(k)} × ${v}`).join('<br>') : '<span class="muted">Belum terbaca</span>';
+  const statsTxt = st.stats ? Object.entries(st.stats).map(([k, v]) => `${k}: ${v}`).join('\n') : '';
+  return `<article class="card">
+    <h3><span class="dot ${on ? 'on' : ''}"></span>${esc(st.name || name)}
+      <span class="tag ${st.role === 'main' ? 'main' : ''}">${st.role === 'main' ? 'Utama' : 'Pengirim'}</span>
+      <span class="tag">${esc(PHASE[st.phase] || st.phase || '–')}</span></h3>
+    <dl class="kv">
+      <dt>Status</dt><dd>${on ? 'Online' : 'Offline'} · ${ago(st.updated)}</dd>
+      <dt>Server</dt><dd>${st.private ? 'Private' : 'Public'} · ${st.players ?? '–'} pemain · <span class="muted">${esc(String(st.jobId || '').slice(0, 8))}</span></dd>
+      <dt>Points</dt><dd>${fmt(st.points)}</dd>
+      <dt>Cash</dt><dd>${fmt(st.cash)}</dd>
+      <dt>Tutorial</dt><dd>${st.tutorialDone ? 'Selesai' : 'Belum'}</dd>
+      <dt>Trade</dt><dd>${st.traded ? 'Sudah · ' + when(st.tradedAt) : 'Belum'}</dd>
+      <dt>Isi tas</dt><dd>${bag}</dd>
+    </dl>
+    ${st.teleportError ? `<p class="err">Teleport: ${esc(st.teleportError)}</p>` : ''}
+    <details><summary>Log terbaru</summary><pre>${esc((st.log || []).join('\n'))}</pre></details>
+    <details><summary>Data mentah (untuk perbaikan)</summary><pre>${esc(statsTxt)}\n\n${esc(JSON.stringify(st.debug || {}, null, 1))}</pre></details>
+    ${st.role !== 'main' ? `<div><button class="btn sm" type="button" data-retrade="${esc(name)}">Trade lagi</button></div>` : ''}
+  </article>`;
+}
+
+async function load() {
+  if (!S.url || !S.key) { setConn(false, 'Isi koneksi dulu'); $('connPanel').hidden = false; $('fUrl').value = S.url; return; }
+  let bots;
+  try { bots = await api('/bots') || {}; setConn(true, 'Tersambung'); }
+  catch (e) { setConn(false, 'Gagal: ' + e.message); return; }
+  const now = Date.now() / 1000;
+  const names = Object.keys(bots).filter(n => now - ((bots[n].state || {}).updated || 0) < HIDE)
+    .sort((a, z) => ((bots[a].state || {}).role === 'main' ? -1 : 0) - ((bots[z].state || {}).role === 'main' ? -1 : 0) || a.localeCompare(z));
+
+  let online = 0, afk = 0, sent = 0, sentToday = 0, pts = 0;
+  const day0 = new Date(); day0.setHours(0, 0, 0, 0); const today = day0.getTime() / 1000;
+  const hist = [];
+  for (const n of Object.keys(bots)) {
+    const b = bots[n], st = b.state || {};
+    if (names.includes(n)) {
+      if (now - (st.updated || 0) < ONLINE) online++;
+      if (st.phase === 'afk') afk++;
+      if (st.role !== 'main' && st.points) pts += Number(st.points) || 0;
+    }
+    for (const t of Object.values(b.trades || {})) {
+      hist.push({ ...t, acct: st.name || n });
+      if (t.ok && t.to && t.points) { sent += Number(t.points); if (t.t >= today) sentToday += Number(t.points); }
+    }
+  }
+  $('sum').innerHTML = [
+    ['Akun online', `${online}/${names.length}`], ['Sedang AFK', afk],
+    ['Points terkirim hari ini', fmt(sentToday)], ['Total points terkirim', fmt(sent)], ['Sisa points di pengirim', fmt(pts)]
+  ].map(([l, v]) => `<div class="tile"><b>${v}</b><span>${l}</span></div>`).join('');
+
+  $('grid').innerHTML = names.length ? names.map(n => card(n, bots[n], now)).join('') : '<p class="muted">Belum ada akun aktif dalam 24 jam terakhir.</p>';
+  $('grid').querySelectorAll('[data-retrade]').forEach(b => b.onclick = () => retrade(b.dataset.retrade, b));
+
+  hist.sort((a, z) => (z.t || 0) - (a.t || 0));
+  $('hist').innerHTML = hist.length ? hist.slice(0, 100).map(h => `<tr>
+    <td>${when(h.t)}</td><td>${esc(h.acct)}</td>
+    <td>${h.to ? 'ke ' + esc(h.to) : h.from ? 'dari ' + esc(h.from) : '–'}</td>
+    <td class="num">${h.points ? fmt(h.points) : '–'}</td>
+    <td>${h.ok ? '<span class="ok">Berhasil</span>' : '<span class="no">Gagal</span> <span class="muted">' + esc(h.reason || '') + '</span>'}</td></tr>`).join('')
+    : '<tr><td colspan="5" class="muted">Belum ada trade.</td></tr>';
+}
+
+load();
+setInterval(load, 5000);
+}
+</script>
+</body>
+</html>
