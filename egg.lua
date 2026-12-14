@@ -175,8 +175,9 @@ local function moveStep(hum, p, limit)
     while not done and tick() - t1 < (limit or 4) do task.wait(0.1) end
     c:Disconnect()
 end
-local function goTo(pos, timeout)
+local function goTo(pos, timeout, near)
     if not pos then return false end
+    near = near or 7
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -184,12 +185,12 @@ local function goTo(pos, timeout)
     timeout = timeout or 45
     local t0 = tick()
     for _ = 1, 3 do
-        if (root.Position - pos).Magnitude < 7 or tick() - t0 > timeout then break end
+        if (root.Position - pos).Magnitude < near or tick() - t0 > timeout then break end
         local path = PFS:CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
         local ok = pcall(function() path:ComputeAsync(root.Position, pos) end)
         if ok and path.Status == Enum.PathStatus.Success then
             for _, wp in ipairs(path:GetWaypoints()) do
-                if tick() - t0 > timeout or (root.Position - pos).Magnitude < 7 then break end
+                if tick() - t0 > timeout or (root.Position - pos).Magnitude < near then break end
                 if wp.Action == Enum.PathWaypointAction.Jump then hum.Jump = true end
                 moveStep(hum, wp.Position, 3)
             end
@@ -201,7 +202,8 @@ local function goTo(pos, timeout)
     return (root.Position - pos).Magnitude < 10
 end
 local function firePrompt(p)
-    goTo(posOf(p.Parent), 40)
+    local reach = math.max(3, math.min((p.MaxActivationDistance or 10) - 2, 6))
+    goTo(posOf(p.Parent), 40, reach)
     if fireproximityprompt then
         pcall(fireproximityprompt, p)
     else
@@ -453,7 +455,11 @@ local function runTutorial()
         local p = typeof(tree) == "Instance" and posOf(tree)
         if p and treePosNow and (p - treePosNow).Magnitude < 6 then fell = true end
     end)
-    on("Notify", function(msg) if type(msg) == "string" and msg:lower():find("secured") then picked = true end end)
+    on("Notify", function(msg)
+        if type(msg) ~= "string" then return end
+        if msg:lower():find("secured") then picked = true end
+        log("Game: " .. msg:sub(1, 70))
+    end)
     on("HatchReveal", function(info)
         if type(info) == "table" and (info.owner == nil or info.owner == LP.UserId) then hatched = true end
     end)
@@ -500,12 +506,14 @@ local function runTutorial()
         return res
     end
     local fed, took = false, false
+    local needFruit = not picked
     local t0, lastDump = tick(), 0
     while alive() and not hatched and tick() - t0 < 150 do
-        local hatchP, takeP, feedP
+        local hatchP, takeP, feedP, plantP
         for _, d in ipairs(plotPrompts()) do
             local a = (d.ActionText or ""):lower()
-            if a:find("hatch") then hatchP = d
+            if a:find("plant") then plantP = d
+            elseif a:find("hatch") then hatchP = d
             elseif a:find("take") then takeP = d
             elseif a:find("^feed") then feedP = d end
         end
@@ -515,7 +523,11 @@ local function runTutorial()
             for _, d in ipairs(plotPrompts()) do table.insert(names, d.ActionText) end
             log("Prompt di plot: " .. (#names > 0 and table.concat(names, ", ") or "(tidak ada)"))
         end
-        if hatchP then
+        if plantP then
+            log("Tanam telur di inkubator")
+            firePrompt(plantP)
+            task.wait(2)
+        elseif hatchP then
             log("Hatch telur")
             firePrompt(hatchP)
             waitUntil(function() return hatched end, 5)
@@ -524,6 +536,9 @@ local function runTutorial()
             firePrompt(takeP)
             took = true
             task.wait(1.5)
+        elseif not feedP and not takeP and not hatchP and needFruit and tick() - t0 > 8 then
+            log("Inkubator butuh buah, ke pohon dulu")
+            break
         elseif feedP and not fed and not took then
             log("Feed inkubator")
             firePrompt(feedP)
@@ -536,11 +551,9 @@ local function runTutorial()
     return hatched
     end -- incubatorStage
 
-    -- kalau tutorial sudah lewat tahap tebang (TutorialHud 2), langsung ke inkubator
-    if tutorialHud() >= 2 then
-        goBase()
-        if incubatorStage() then cleanup() waitUntil(tutorialFinished, 15) return true end
-    end
+    -- mulai dari inkubator: tanam telur dulu (akun baru), atau lanjut tahap telur kalau sudah lewat tebang
+    goBase()
+    if incubatorStage() then cleanup() waitUntil(tutorialFinished, 15) return true end
     local TreeChop = remote("TreeChop")
     if not TreeChop then log("Remote TreeChop tidak ada") cleanup() return false end
 
