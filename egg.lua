@@ -51,7 +51,9 @@ def("Points", "all")
 def("KeepPoints", 0)
 def("Tutorial", true)
 def("Remote", {})
-def("AcceptFrom", {})          -- akun utama: daftar username yang diterima, kosong = semua
+def("AcceptFrom", {})
+def("JoinMode", "public")      -- "public": tunggu akun utama datang (akun utama berkeliling); "private": coba link
+def("Hop", true)               -- akun utama: berkeliling ke server pengirim yang siap          -- akun utama: daftar username yang diterima, kosong = semua
 
 local STATE_FILE = "egg_hub_state_" .. LP.Name .. ".json"
 local ST = readJson(STATE_FILE) or {}
@@ -353,7 +355,51 @@ pcall(function()
 end)
 
 ---------------------------------------------------------------- tutorial
+local function tutorialHud() return tonumber(LP:GetAttribute("TutorialHud")) or 0 end
+local function tutorialFinished() return tutorialHud() >= 3 end
+
+local function equipAxe()
+    local char = LP.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if char then
+        for _, t in ipairs(char:GetChildren()) do
+            if t:IsA("Tool") and t.Name:lower():find("axe") then return t.Name end
+        end
+    end
+    local bp = LP:FindFirstChildOfClass("Backpack")
+    for _ = 1, 10 do
+        if bp then
+            for _, t in ipairs(bp:GetChildren()) do
+                if t:IsA("Tool") and t.Name:lower():find("axe") then
+                    if hum then pcall(function() hum:EquipTool(t) end) end
+                    task.wait(0.4)
+                    return t.Name
+                end
+            end
+        end
+        task.wait(1)
+        bp = LP:FindFirstChildOfClass("Backpack")
+    end
+    return nil
+end
+
+local function walkTo(pos, timeout)
+    local char = LP.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum or not pos then return end
+    local done = false
+    local conn = hum.MoveToFinished:Connect(function() done = true end)
+    hum:MoveTo(pos)
+    local t0 = tick()
+    while not done and tick() - t0 < (timeout or 10) do
+        task.wait(0.2)
+        if tick() - t0 > 7 then hum:MoveTo(pos) end
+    end
+    conn:Disconnect()
+end
+
 local function runTutorial()
+    if tutorialFinished() then return true end
     setPhase("tutorial", "Tutorial")
     local fell, picked, hatched = false, false, false
     local conns = {}
@@ -361,7 +407,12 @@ local function runTutorial()
         local r = remote(name)
         if r and r:IsA("RemoteEvent") then table.insert(conns, r.OnClientEvent:Connect(fn)) end
     end
-    on("TreeFell", function(_, who) if who == LP then fell = true end end)
+    local treePosNow
+    on("TreeFell", function(tree, who)
+        if who == LP then fell = true return end
+        local p = typeof(tree) == "Instance" and posOf(tree)
+        if p and treePosNow and (p - treePosNow).Magnitude < 6 then fell = true end
+    end)
     on("Notify", function(msg) if type(msg) == "string" and msg:lower():find("secured") then picked = true end end)
     on("HatchReveal", function(info)
         if type(info) == "table" and (info.owner == nil or info.owner == LP.UserId) then hatched = true end
@@ -373,17 +424,18 @@ local function runTutorial()
 
     local function nearestTree(skip)
         local r = hrp()
-        local best, bd
-        for _, m in ipairs(workspace:GetDescendants()) do
-            if m:IsA("Model") and m.Name:match("Tree$") and not skip[m] and not m:IsDescendantOf(LP.Character) then
+        local zones = workspace:FindFirstChild("Lobby") and workspace.Lobby:FindFirstChild("TreeZones")
+        local root = zones and (zones:FindFirstChild("Zone1") or zones) or workspace
+        local cands = {}
+        for _, m in ipairs(root:GetDescendants()) do
+            if m:IsA("Model") and m.Name == "Apple Tree" and not skip[m] then
                 local p = posOf(m)
-                if p then
-                    local d = (p - r.Position).Magnitude
-                    if not bd or d < bd then best, bd = m, d end
-                end
+                if p then table.insert(cands, { m = m, d = (p - r.Position).Magnitude }) end
             end
         end
-        return best
+        if #cands == 0 then return nil end
+        table.sort(cands, function(a, b) return a.d < b.d end)
+        return cands[math.random(1, math.min(#cands, 12))].m
     end
 
     local treePos, skip = nil, {}
@@ -392,11 +444,14 @@ local function runTutorial()
         local tree = nearestTree(skip)
         if not tree then log("Pohon tidak ditemukan") break end
         skip[tree] = true
-        treePos = posOf(tree)
-        log("Menebang " .. tree.Name .. " (" .. attempt .. ")")
+        treePos = tree:GetPivot().Position
+        treePosNow = treePos
+        local tool = equipAxe()
+        log("Menebang " .. tree.Name .. " (" .. attempt .. "), alat " .. tostring(tool))
         goTo(treePos)
         local t0 = tick()
         while alive() and not fell and tick() - t0 < 25 do
+            if not tree.Parent then fell = true break end
             pcall(TreeChop.FireServer, TreeChop, tree)
             task.wait(0.35)
         end
@@ -421,7 +476,13 @@ local function runTutorial()
         for _, p in ipairs(list) do
             if picked or not alive() then break end
             firePrompt(p)
-            waitUntil(function() return picked end, 2.5)
+            task.wait(0.5)
+            -- bawa buah berjalan keluar dari area pohon sebelum "curtain" menutup
+            local plots = workspace:FindFirstChild("Plots")
+            local pl = plots and LP:GetAttribute("PlotId") and plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId")))
+            local target = pl and posOf(pl)
+            if target then walkTo(target, 12) end
+            if waitUntil(function() return picked end, 4) then break end
         end
     end
     log(picked and "Buah didapat" or "Buah belum terambil, lanjut")
@@ -484,7 +545,9 @@ local function runTutorial()
         end
     end
     cleanup()
-    return hatched
+    if hatched then waitUntil(tutorialFinished, 15) end
+    log("TutorialHud = " .. tostring(tutorialHud()))
+    return tutorialFinished() or hatched
 end
 
 ---------------------------------------------------------------- trade
@@ -649,8 +712,16 @@ local function senderFlow()
     while alive() do
         RUN.retrade = false
         if not ST.traded then
+            if tutorialFinished() then ST.tutorialDone = true saveState() end
             if C.Tutorial and not ST.tutorialDone then
-                if runTutorial() then
+                local ok = runTutorial()
+                for attempt = 2, 4 do
+                    if ok or not alive() then break end
+                    log("Tutorial belum selesai, ulang (" .. attempt .. ")")
+                    task.wait(10)
+                    ok = runTutorial()
+                end
+                if ok then
                     ST.tutorialDone = true
                     saveState()
                     log("Tutorial selesai")
@@ -658,7 +729,7 @@ local function senderFlow()
             end
             if not alive() then return end
 
-            if not isPrivate() then
+            if C.JoinMode == "private" and not isPrivate() then
                 setPhase("join_private", "Masuk private server")
                 while alive() and not isPrivate() do
                     if tryJoinPrivate() then break end
@@ -668,14 +739,15 @@ local function senderFlow()
             end
             if not alive() then return end
 
-            setPhase("trading", "Trade ke " .. C.MainUser)
+            setPhase("ready", "Siap, menunggu " .. C.MainUser)
             if not Trade then log("Remote Trade tidak ditemukan") return end
             while alive() and not ST.traded do
                 local target = findPlayer(C.MainUser)
                 if not target then
-                    log("Menunggu " .. C.MainUser .. " di server ini...")
-                    task.wait(5)
+                    setPhase("ready", "Siap, menunggu " .. C.MainUser)
+                    task.wait(3)
                 else
+                    setPhase("trading", "Trade ke " .. C.MainUser)
                     local ok, res = sendPoints(target)
                     if ok then
                         ST.traded, ST.tradedAt, ST.tutorialDone = true, os.time(), true
@@ -697,7 +769,7 @@ local function senderFlow()
             end
         end
         if not alive() then return end
-        if isPrivate() then goPublic() end
+        if C.JoinMode == "private" and isPrivate() then goPublic() end
         setPhase("afk", "AFK di public server")
         log("AFK (anti-AFK aktif)")
         while alive() and not RUN.retrade do task.wait(2) end
@@ -737,8 +809,65 @@ if Trade then
     end)
 end
 
+local VISITED_FILE = "egg_hub_visited.json"
+local function readyServers()
+    local ok, bots = call("GET", "/bots")
+    if not ok or type(bots) ~= "table" then return {} end
+    local now, servers = os.time(), {}
+    for _, b in pairs(bots) do
+        local st = type(b) == "table" and b.state
+        if type(st) == "table" and st.role ~= "main" and st.phase == "ready" and st.jobId
+            and st.updated and now - st.updated < 60 then
+            servers[st.jobId] = servers[st.jobId] or { jobId = st.jobId, placeId = st.placeId, n = 0 }
+            servers[st.jobId].n = servers[st.jobId].n + 1
+        end
+    end
+    return servers
+end
+
+local function hopLoop()
+    local visited = readJson(VISITED_FILE) or {}
+    local arrived = os.time()
+    while alive() do
+        -- tetap di server ini selama masih ada pengirim siap atau trade sedang jalan
+        local here = 0
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP then here = here + 1 end
+        end
+        local servers = readyServers()
+        local mine = servers[game.JobId]
+        local busy = tState ~= nil
+        if busy or (mine and mine.n > 0 and os.time() - arrived < 240) then
+            setPhase("main", "Akun utama: trade di server ini (" .. (mine and mine.n or 0) .. " siap)")
+            task.wait(5)
+        else
+            local best
+            for jobId, sv in pairs(servers) do
+                local last = visited[jobId]
+                if jobId ~= game.JobId and (not last or os.time() - last > 300) then
+                    if not best or sv.n > best.n then best = sv end
+                end
+            end
+            if best then
+                visited[best.jobId] = os.time()
+                writeJson(VISITED_FILE, visited)
+                setPhase("main", "Akun utama: pindah ke server dengan " .. best.n .. " pengirim")
+                log("Hop ke server " .. best.jobId:sub(1, 8) .. " (" .. best.n .. " siap)")
+                pcall(function() TeleportService:TeleportToPlaceInstance(best.placeId or game.PlaceId, best.jobId, LP) end)
+                task.wait(20)
+            else
+                setPhase("main", "Akun utama: menunggu pengirim siap")
+                task.wait(10)
+            end
+        end
+    end
+end
+
 local function mainFlow()
     setPhase("main", "Akun utama")
+    if C.Hop and fbOn then
+        task.spawn(hopLoop)
+    end
     log("Mode akun utama: auto-accept semua request + auto-ready trade masuk")
     while alive() do task.wait(2) end
 end
