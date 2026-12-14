@@ -58,6 +58,8 @@ def("Hop", true)               -- akun utama: berkeliling ke server pengirim yan
 local STATE_FILE = "egg_hub_state_" .. LP.Name .. ".json"
 local ST = readJson(STATE_FILE) or {}
 local function saveState() writeJson(STATE_FILE, ST) end
+-- perbaikan: versi lama bisa menandai "sudah trade" tanpa trade sungguhan
+if ST.traded and not ST.tradedAt then ST.traded = false saveState() end
 
 local queueTp = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
 if queueTp then
@@ -419,19 +421,118 @@ local function runTutorial()
     end)
     local function cleanup() for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end end
 
+    local function goBase()
+        local Travel = remote("Travel")
+        if Travel then pcall(Travel.FireServer, Travel, "Base") task.wait(2.5) end
+    end
+    local plot
+    local function incubatorStage()
+
+    local plots = workspace:FindFirstChild("Plots")
+    if plots and LP:GetAttribute("PlotId") then
+        plot = plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId")))
+    end
+    if plots and not plot then
+        for _, pl in ipairs(plots:GetChildren()) do
+            for _, v in pairs(pl:GetAttributes()) do
+                if v == LP.UserId or v == LP.Name then plot = pl end
+            end
+        end
+        if not plot then
+            local r, bd = hrp(), nil
+            for _, pl in ipairs(plots:GetChildren()) do
+                local p = posOf(pl)
+                if p then
+                    local d = (p - r.Position).Magnitude
+                    if not bd or d < bd then plot, bd = pl, d end
+                end
+            end
+        end
+    end
+    if not plot then log("Plot tidak ditemukan") return false end
+
+    -- tahap inkubator: feed -> take egg -> hatch (prompt dicari di seluruh plot)
+    local function plotPrompts()
+        local res = {}
+        for _, d in ipairs(plot:GetDescendants()) do
+            if d:IsA("ProximityPrompt") and d.Enabled then
+                table.insert(res, d)
+            end
+        end
+        return res
+    end
+    local fed, took = false, false
+    local t0, lastDump = tick(), 0
+    while alive() and not hatched and tick() - t0 < 150 do
+        local hatchP, takeP, feedP
+        for _, d in ipairs(plotPrompts()) do
+            local a = (d.ActionText or ""):lower()
+            if a:find("hatch") then hatchP = d
+            elseif a:find("take") then takeP = d
+            elseif a:find("^feed") then feedP = d end
+        end
+        if tick() - lastDump > 20 then
+            lastDump = tick()
+            local names = {}
+            for _, d in ipairs(plotPrompts()) do table.insert(names, d.ActionText) end
+            log("Prompt di plot: " .. (#names > 0 and table.concat(names, ", ") or "(tidak ada)"))
+        end
+        if hatchP then
+            log("Hatch telur")
+            firePrompt(hatchP)
+            waitUntil(function() return hatched end, 5)
+        elseif takeP and not took then
+            log("Ambil telur")
+            firePrompt(takeP)
+            took = true
+            task.wait(1.5)
+        elseif feedP and not fed and not took then
+            log("Feed inkubator")
+            firePrompt(feedP)
+            fed = true
+            task.wait(1.5)
+        else
+            task.wait(1)
+        end
+    end
+    return hatched
+    end -- incubatorStage
+
+    -- kalau tutorial sudah lewat tahap tebang (TutorialHud 2), langsung ke inkubator
+    if tutorialHud() >= 2 then
+        goBase()
+        if incubatorStage() then cleanup() waitUntil(tutorialFinished, 15) return true end
+    end
     local TreeChop = remote("TreeChop")
     if not TreeChop then log("Remote TreeChop tidak ada") cleanup() return false end
 
     local function nearestTree(skip)
         local r = hrp()
-        local zones = workspace:FindFirstChild("Lobby") and workspace.Lobby:FindFirstChild("TreeZones")
-        local root = zones and (zones:FindFirstChild("Zone1") or zones) or workspace
         local cands = {}
-        for _, m in ipairs(root:GetDescendants()) do
-            if m:IsA("Model") and m.Name == "Apple Tree" and not skip[m] then
-                local p = posOf(m)
-                if p then table.insert(cands, { m = m, d = (p - r.Position).Magnitude }) end
+        for round = 1, 6 do
+            local zones = workspace:FindFirstChild("Lobby") and workspace.Lobby:FindFirstChild("TreeZones")
+            local root = zones and (zones:FindFirstChild("Zone1") or zones) or workspace
+            for _, m in ipairs(root:GetDescendants()) do
+                if m:IsA("Model") and m.Name == "Apple Tree" and not skip[m] then
+                    local p = posOf(m)
+                    if p then table.insert(cands, { m = m, d = (p - r.Position).Magnitude }) end
+                end
             end
+            if #cands == 0 and root ~= workspace then
+                for _, m in ipairs(workspace:GetDescendants()) do
+                    if m:IsA("Model") and m.Name == "Apple Tree" and not skip[m] then
+                        local p = posOf(m)
+                        if p then table.insert(cands, { m = m, d = (p - r.Position).Magnitude }) end
+                    end
+                end
+            end
+            if #cands > 0 then break end
+            -- area pohon mungkin belum termuat: kembali ke spawn/lobby lalu tunggu
+            if round == 2 then
+                local Travel = remote("Travel")
+                if Travel then pcall(Travel.FireServer, Travel, "Lobby") end
+            end
+            task.wait(5)
         end
         if #cands == 0 then return nil end
         table.sort(cands, function(a, b) return a.d < b.d end)
@@ -487,63 +588,8 @@ local function runTutorial()
     end
     log(picked and "Buah didapat" or "Buah belum terambil, lanjut")
 
-    local Travel = remote("Travel")
-    if Travel then pcall(Travel.FireServer, Travel, "Base") task.wait(2.5) end
-
-    local plots = workspace:FindFirstChild("Plots")
-    local plot
-    if plots and LP:GetAttribute("PlotId") then
-        plot = plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId")))
-    end
-    if plots and not plot then
-        for _, pl in ipairs(plots:GetChildren()) do
-            for _, v in pairs(pl:GetAttributes()) do
-                if v == LP.UserId or v == LP.Name then plot = pl end
-            end
-        end
-        if not plot then
-            local r, bd = hrp(), nil
-            for _, pl in ipairs(plots:GetChildren()) do
-                local p = posOf(pl)
-                if p then
-                    local d = (p - r.Position).Magnitude
-                    if not bd or d < bd then plot, bd = pl, d end
-                end
-            end
-        end
-    end
-    if not plot then log("Plot tidak ditemukan") cleanup() return false end
-
-    local fed, took = false, false
-    local t0 = tick()
-    while alive() and not hatched and tick() - t0 < 120 do
-        local hatchP, takeP, feedP
-        for _, d in ipairs(plot:GetDescendants()) do
-            if d:IsA("ProximityPrompt") and d.Enabled then
-                local a = (d.ActionText or ""):lower()
-                if a:find("hatch") then hatchP = d
-                elseif a:find("take egg") then takeP = d
-                elseif a:find("^feed") then feedP = d end
-            end
-        end
-        if hatchP then
-            log("Hatch telur")
-            firePrompt(hatchP)
-            waitUntil(function() return hatched end, 4)
-        elseif takeP and not took then
-            log("Ambil telur")
-            firePrompt(takeP)
-            took = true
-            task.wait(1.5)
-        elseif feedP and not fed then
-            log("Feed inkubator")
-            firePrompt(feedP)
-            fed = true
-            task.wait(1.5)
-        else
-            task.wait(1)
-        end
-    end
+    goBase()
+    incubatorStage()
     cleanup()
     if hatched then waitUntil(tutorialFinished, 15) end
     log("TutorialHud = " .. tostring(tutorialHud()))
@@ -715,8 +761,10 @@ local function senderFlow()
             if tutorialFinished() then ST.tutorialDone = true saveState() end
             if C.Tutorial and not ST.tutorialDone then
                 local ok = runTutorial()
-                for attempt = 2, 4 do
-                    if ok or not alive() then break end
+                local attempt = 1
+                -- trade baru terbuka setelah tutorial selesai, jadi ulangi sampai selesai
+                while alive() and not ok do
+                    attempt = attempt + 1
                     log("Tutorial belum selesai, ulang (" .. attempt .. ")")
                     task.wait(10)
                     ok = runTutorial()
@@ -759,7 +807,7 @@ local function senderFlow()
                     else
                         log("Trade gagal: " .. tostring(res) .. ", ulang")
                         addTrade({ to = target.Name, ok = false, reason = tostring(res) })
-                        if res == "saldo tidak terbaca" or res == "points kosong" then
+                        if res == "points kosong" then
                             ST.traded = true -- tidak ada yang bisa dikirim, lanjut AFK
                             saveState()
                         end
