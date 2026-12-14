@@ -141,7 +141,7 @@ function card(name, b, now) {
       <dt>Status</dt><dd>${on ? 'Online' : 'Offline'} · ${ago(st.updated)}</dd>
       <dt>Server</dt><dd>${st.private ? 'Private' : 'Public'} · ${st.players ?? '–'} pemain · <span class="muted">${esc(String(st.jobId || '').slice(0, 8))}</span></dd>
       <dt>Points</dt><dd>${fmt(st.points)}</dd>
-      <dt>Cash</dt><dd>${fmt(st.cash)}</dd>
+      <dt>Cash earned</dt><dd>${fmt(st.cash)}</dd>
       <dt>Tutorial</dt><dd>${st.tutorialDone ? 'Selesai' : 'Belum'}</dd>
       <dt>Trade</dt><dd>${st.traded ? 'Sudah · ' + when(st.tradedAt) : 'Belum'}</dd>
       <dt>Isi tas</dt><dd>${bag}</dd>

@@ -217,8 +217,15 @@ local function pick(stats, words)
         end
     end
 end
-local function getPoints() return pick(numericStats(), { "point" }) end
-local function getCash() return pick(numericStats(), { "cash", "money", "coin" }) end
+local function getPoints()
+    local v = LP:GetAttribute("TimePoints")
+    if type(v) == "number" then return v end
+    return pick(numericStats(), { "point" })
+end
+local function getCash()
+    local v = LP:GetAttribute("CashEarned")
+    return type(v) == "number" and math.floor(v) or nil
+end
 
 local function readBag()
     -- mencari folder isi tas di dalam objek pemain (bentuk data game belum dipastikan)
@@ -424,7 +431,10 @@ local function runTutorial()
 
     local plots = workspace:FindFirstChild("Plots")
     local plot
-    if plots then
+    if plots and LP:GetAttribute("PlotId") then
+        plot = plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId")))
+    end
+    if plots and not plot then
         for _, pl in ipairs(plots:GetChildren()) do
             for _, v in pairs(pl:GetAttributes()) do
                 if v == LP.UserId or v == LP.Name then plot = pl end
