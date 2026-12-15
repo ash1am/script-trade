@@ -84,6 +84,9 @@ tr.det td{background:var(--card)}
     <span class="sep"></span>
     <button class="chip" type="button" id="viewTable" aria-pressed="true">Tabel</button>
     <button class="chip" type="button" id="viewCards" aria-pressed="false">Kartu</button>
+    <span class="sep"></span>
+    <button class="btn sm" type="button" id="delSel" disabled>Hapus terpilih</button>
+    <span class="muted" id="autoDel">Akun offline lebih dari 1 hari dihapus otomatis.</span>
   </div>
   <div id="list" style="padding-bottom:24px"><p class="muted">Akun muncul setelah script Egg Hub berjalan dengan Remote terisi.</p></div>
   <h2>Riwayat trade</h2>
@@ -100,7 +103,8 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const store = { get(k){ try { return localStorage.getItem(k) } catch { return null } }, set(k,v){ try { localStorage.setItem(k,v) } catch {} } };
 const S = { url: store.get('tb_url') || '', key: store.get('tb_key') || '' };
 const PHASE = { mulai:'Mulai', tutorial:'Tutorial', join_private:'Masuk private server', ready:'Siap trade', trading:'Trade', ke_public:'Pindah ke public', afk:'AFK', main:'Akun utama' };
-const ONLINE = 45, HIDE = 86400;
+const ONLINE = 45, HIDE = 86400, PURGE = 86400;
+const SEL = new Set();
 const F = { status: store.get('eg_status') || 'online', phase: 'all', q: '', view: store.get('eg_view') || 'table', open: null };
 let LAST = null;
 
@@ -146,6 +150,34 @@ async function retrade(name, btn) {
   setTimeout(() => { btn.disabled = false; btn.textContent = 'Trade lagi'; }, 4000);
 }
 
+// hapus akun dari database: state, trade, perintah, daftar ready dan index
+async function removeAcct(name) {
+  const k = encodeURIComponent(name);
+  await api(`/bots/${k}`, 'DELETE');
+  await api(`/ready/${k}`, 'DELETE').catch(() => {});
+  await api(`/index/${k}`, 'DELETE').catch(() => {});
+}
+async function removeMany(list, btn) {
+  if (btn) btn.disabled = true;
+  let ok = 0;
+  for (const n of list) { try { await removeAcct(n); ok++; SEL.delete(n); } catch (e) {} }
+  if (btn) btn.disabled = false;
+  return ok;
+}
+let purging = false;
+async function purgeOld(bots, now) {
+  if (purging) return;
+  const old = Object.keys(bots).filter(n => {
+    const st = bots[n].state || {};
+    return st.role !== 'main' && now - (st.updated || 0) > PURGE;
+  }).slice(0, 40);
+  if (!old.length) return;
+  purging = true;
+  const ok = await removeMany(old);
+  purging = false;
+  $('autoDel').textContent = `Akun offline lebih dari 1 hari dihapus otomatis (barusan ${ok} akun).`;
+}
+
 function card(name, b, now) {
   const st = b.state || {};
   const on = now - (st.updated || 0) < ONLINE;
@@ -168,7 +200,7 @@ function card(name, b, now) {
     ${st.teleportError ? `<p class="err">Teleport: ${esc(st.teleportError)}</p>` : ''}
     <details><summary>Log terbaru</summary><pre>${esc((st.log || []).join('\n'))}</pre></details>
     <details><summary>Data mentah (untuk perbaikan)</summary><pre>${esc(statsTxt)}\n\n${esc(JSON.stringify(st.debug || {}, null, 1))}</pre></details>
-    ${st.role !== 'main' ? `<div><button class="btn sm" type="button" data-retrade="${esc(name)}">Trade lagi</button></div>` : ''}
+    ${st.role !== 'main' ? `<div><button class="btn sm" type="button" data-retrade="${esc(name)}">Trade lagi</button> <button class="btn sm" type="button" data-del="${esc(name)}">Hapus akun</button></div>` : ''}
   </article>`;
 }
 
@@ -202,7 +234,9 @@ async function load() {
   ].map(([l, v]) => `<div class="tile"><b>${v}</b><span>${l}</span></div>`).join('');
 
   LAST = { bots, names, now };
+  for (const n of [...SEL]) if (!bots[n]) SEL.delete(n);
   renderList();
+  purgeOld(bots, now);
 
   hist.sort((a, z) => (z.t || 0) - (a.t || 0));
   $('hist').innerHTML = hist.length ? hist.slice(0, 100).map(h => `<tr>
@@ -240,18 +274,35 @@ function renderList() {
     $('list').innerHTML = `<div class="grid">${rows.slice(0, 120).map(a => card(a.n, bots[a.n], now)).join('')}</div>` +
       (rows.length > 120 ? `<p class="muted">Menampilkan 120 dari ${rows.length}. Pakai filter atau pencarian.</p>` : '');
   } else {
-    $('list').innerHTML = `<div style="overflow-x:auto"><table><thead><tr><th>Akun</th><th>Status</th><th>Tahap</th><th>Server</th><th style="text-align:right">Points</th><th>Tutorial</th><th>Trade</th><th>Update</th></tr></thead><tbody>` +
+    $('list').innerHTML = `<div style="overflow-x:auto"><table><thead><tr><th><input type="checkbox" id="selAll" aria-label="Pilih semua yang tampil"></th><th>Akun</th><th>Status</th><th>Tahap</th><th>Server</th><th style="text-align:right">Points</th><th>Tutorial</th><th>Trade</th><th>Update</th></tr></thead><tbody>` +
       rows.map(a => {
         const st = a.st, on = isOn(st, now);
-        const main = `<tr class="acc" data-open="${esc(a.n)}"><td><span class="mini"><span class="dot ${on ? 'on' : ''}"></span><b>${esc(st.name || a.n)}</b>${st.role === 'main' ? ' <span class="tag main">Utama</span>' : ''}</span></td>
+        const main = `<tr class="acc" data-open="${esc(a.n)}"><td>${st.role === 'main' ? '' : `<input type="checkbox" data-sel="${esc(a.n)}" ${SEL.has(a.n) ? 'checked' : ''} aria-label="Pilih ${esc(st.name || a.n)}">`}</td><td><span class="mini"><span class="dot ${on ? 'on' : ''}"></span><b>${esc(st.name || a.n)}</b>${st.role === 'main' ? ' <span class="tag main">Utama</span>' : ''}</span></td>
           <td>${on ? 'Online' : 'Offline'}</td><td>${esc(PHASE[st.phase] || st.phase || '–')}</td>
           <td>${st.private ? 'Private' : 'Public'} · ${st.players ?? '–'}</td><td class="num">${fmt(st.points)}</td>
           <td>${st.tutorialDone ? 'Selesai' : 'Belum'}</td><td>${st.traded ? 'Sudah' : 'Belum'}</td><td class="muted">${ago(st.updated)}</td></tr>`;
-        const det = F.open === a.n ? `<tr class="det"><td colspan="8">${card(a.n, bots[a.n], now)}</td></tr>` : '';
+        const det = F.open === a.n ? `<tr class="det"><td colspan="9">${card(a.n, bots[a.n], now)}</td></tr>` : '';
         return main + det;
       }).join('') + '</tbody></table></div>';
   }
   $('list').querySelectorAll('[data-retrade]').forEach(b => b.onclick = e => { e.stopPropagation(); retrade(b.dataset.retrade, b); });
+  $('list').querySelectorAll('[data-sel]').forEach(c => {
+    c.onclick = e => e.stopPropagation();
+    c.onchange = () => { c.checked ? SEL.add(c.dataset.sel) : SEL.delete(c.dataset.sel); updSel(); };
+  });
+  const sa = $('selAll');
+  if (sa) {
+    const vis = rows.filter(a => a.st.role !== 'main').map(a => a.n);
+    sa.checked = vis.length > 0 && vis.every(n => SEL.has(n));
+    sa.onclick = e => e.stopPropagation();
+    sa.onchange = () => { vis.forEach(n => sa.checked ? SEL.add(n) : SEL.delete(n)); renderList(); };
+  }
+  $('list').querySelectorAll('[data-del]').forEach(b => b.onclick = async e => {
+    e.stopPropagation();
+    if (!confirm(`Hapus akun ${b.dataset.del} dari trackstat?`)) return;
+    await removeMany([b.dataset.del], b); load();
+  });
+  updSel();
   $('list').querySelectorAll('[data-open]').forEach(r => r.onclick = () => { F.open = F.open === r.dataset.open ? null : r.dataset.open; renderList(); });
 }
 
@@ -261,6 +312,15 @@ document.addEventListener('click', e => {
   if (ph) { F.phase = ph.dataset.ph; renderList(); }
 });
 $('q').addEventListener('input', e => { F.q = e.target.value; renderList(); });
+function updSel() { const b = $('delSel'); b.disabled = SEL.size === 0; b.textContent = SEL.size ? `Hapus terpilih (${SEL.size})` : 'Hapus terpilih'; }
+$('delSel').onclick = async () => {
+  const list = [...SEL];
+  if (!list.length || !confirm(`Hapus ${list.length} akun dari trackstat? Akun yang masih jalan akan muncul lagi saat melapor.`)) return;
+  const b = $('delSel'); b.textContent = 'Menghapus...';
+  const ok = await removeMany(list, b);
+  updSel(); load();
+  $('autoDel').textContent = `${ok} akun dihapus.`;
+};
 $('viewTable').onclick = () => { F.view = 'table'; store.set('eg_view', 'table'); renderList(); };
 $('viewCards').onclick = () => { F.view = 'cards'; store.set('eg_view', 'cards'); renderList(); };
 
