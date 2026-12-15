@@ -510,7 +510,13 @@ local function runTutorial()
         return res
     end
     local fed, took = false, false
-    local needFruit = not picked
+    -- Baca status dari game, jangan hanya andalkan pesan "secured".
+    -- Kalau TutorialStep sudah lewat tahap tebang, berarti buah sudah di tangan: jangan balik ke pohon.
+    local stepNow = tostring(LP:GetAttribute("TutorialStep") or "")
+    local carrying = (stepNow == "Home" or stepNow == "Feed" or stepNow == "Take"
+        or stepNow == "PlaceEgg" or stepNow == "Hatch")
+    if carrying then picked = true end
+    local needFruit = not picked and not carrying
     local plantTries = 0
     local t0, lastDump = tick(), 0
     while alive() and not hatched and tick() - t0 < 150 do
