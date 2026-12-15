@@ -53,7 +53,8 @@ def("Tutorial", true)
 def("Remote", {})
 def("AcceptFrom", {})
 def("JoinMode", "public")      -- "public": tunggu akun utama datang (akun utama berkeliling); "private": coba link
-def("Hop", true)               -- akun utama: berkeliling ke server pengirim yang siap          -- akun utama: daftar username yang diterima, kosong = semua
+def("Hop", true)
+def("MinPoints", 30)           -- akun utama: hanya datangi pengirim dengan points di atas ini               -- akun utama: berkeliling ke server pengirim yang siap          -- akun utama: daftar username yang diterima, kosong = semua
 
 local STATE_FILE = "egg_hub_state_" .. LP.Name .. ".json"
 local ST = readJson(STATE_FILE) or {}
@@ -63,7 +64,10 @@ if ST.traded and not ST.tradedAt then ST.traded = false saveState() end
 
 local queueTp = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
 if queueTp then
-    pcall(queueTp, 'repeat task.wait() until game:IsLoaded() task.wait(3) loadstring(game:HttpGet("' .. SCRIPT_URL .. '"))()')
+    -- setelah teleport/hop: pakai egg.lua di folder workspace kalau ada, kalau tidak ambil dari GitHub
+    pcall(queueTp, 'repeat task.wait() until game:IsLoaded() task.wait(3) '
+        .. 'if isfile and isfile("egg.lua") then loadstring(readfile("egg.lua"))() '
+        .. 'else loadstring(game:HttpGet("' .. SCRIPT_URL .. '"))() end')
 end
 
 ---------------------------------------------------------------- panel
@@ -912,15 +916,30 @@ end
 
 local VISITED_FILE = "egg_hub_visited.json"
 local function readyServers()
-    local ok, bots = call("GET", "/bots")
-    if not ok or type(bots) ~= "table" then return {} end
     local now, servers = os.time(), {}
-    for _, b in pairs(bots) do
-        local st = type(b) == "table" and b.state
-        if type(st) == "table" and st.role ~= "main" and st.phase == "ready" and st.jobId
-            and st.updated and now - st.updated < 60 then
-            servers[st.jobId] = servers[st.jobId] or { jobId = st.jobId, placeId = st.placeId, n = 0 }
-            servers[st.jobId].n = servers[st.jobId].n + 1
+    local minPts = tonumber(C.MinPoints) or 30
+    local function add(st)
+        local pts = type(st) == "table" and tonumber(st.points) or 0
+        if type(st) == "table" and st.jobId and st.updated and now - st.updated < 60 and pts > minPts then
+            local sv = servers[st.jobId] or { jobId = st.jobId, placeId = st.placeId, n = 0, pts = 0 }
+            sv.n = sv.n + 1
+            sv.pts = sv.pts + pts
+            servers[st.jobId] = sv
+        end
+    end
+    -- SDK 1.2+: daftar kecil /ready/<nama> = {jobId, placeId, updated}
+    local ok, list = call("GET", "/ready")
+    if ok and type(list) == "table" then
+        for _, st in pairs(list) do add(st) end
+    end
+    if next(servers) == nil then
+        -- cadangan: baca semua /bots (pengirim lama / egg.lua)
+        local ok2, bots = call("GET", "/bots")
+        if ok2 and type(bots) == "table" then
+            for _, bt in pairs(bots) do
+                local st = type(bt) == "table" and bt.state
+                if type(st) == "table" and st.role ~= "main" and st.phase == "ready" then add(st) end
+            end
         end
     end
     return servers
@@ -946,16 +965,20 @@ local function hopLoop()
             for jobId, sv in pairs(servers) do
                 local last = visited[jobId]
                 if jobId ~= game.JobId and (not last or os.time() - last > 300) then
-                    if not best or sv.n > best.n then best = sv end
+                    -- prioritas: total points terbanyak di server itu
+                    if not best or sv.pts > best.pts then best = sv end
                 end
             end
             if best then
                 visited[best.jobId] = os.time()
                 writeJson(VISITED_FILE, visited)
-                setPhase("main", "Akun utama: pindah ke server dengan " .. best.n .. " pengirim")
-                log("Hop ke server " .. best.jobId:sub(1, 8) .. " (" .. best.n .. " siap)")
+                setPhase("main", "Akun utama: pindah ke server " .. best.n .. " pengirim, " .. best.pts .. " points")
+                log("Hop ke server " .. best.jobId:sub(1, 8) .. " (" .. best.n .. " siap, " .. best.pts .. " points)")
+                lastTeleportError = nil
                 pcall(function() TeleportService:TeleportToPlaceInstance(best.placeId or game.PlaceId, best.jobId, LP) end)
-                task.wait(20)
+                -- kalau teleport gagal (server penuh dsb), TeleportInitFailed mengisi lastTeleportError: lanjut cepat
+                waitUntil(function() return lastTeleportError ~= nil end, 20)
+                if lastTeleportError then log("Hop gagal, cari server lain") end
             else
                 setPhase("main", "Akun utama: menunggu pengirim siap")
                 task.wait(10)
