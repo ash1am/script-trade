@@ -953,10 +953,34 @@ local function readyServers()
     return servers
 end
 
+-- beberapa akun utama: tiap server "diklaim" satu akun utama di /claims/<jobId>,
+-- supaya dua akun utama tidak mendatangi server yang sama.
+local CLAIM_TTL = 300
+local claims, claimsAt, lastClaimPut = {}, 0, 0
+local function readClaims()
+    if os.time() - claimsAt > 15 then
+        local ok, c = call("GET", "/claims")
+        claims = (ok and type(c) == "table") and c or {}
+        claimsAt = os.time()
+    end
+    return claims
+end
+local function claimedByOther(jobId)
+    local c = readClaims()[jobId]
+    return type(c) == "table" and c.by ~= ME and os.time() - (tonumber(c.t) or 0) < CLAIM_TTL
+end
+local function claim(jobId)
+    call("PUT", "/claims/" .. jobId, { by = ME, t = os.time() })
+    claims[jobId] = { by = ME, t = os.time() }
+    lastClaimPut = os.time()
+end
+
 local function hopLoop()
     local visited = readJson(VISITED_FILE) or {}
     local arrived = os.time()
+    claim(game.JobId)
     while alive() do
+        if os.time() - lastClaimPut > 60 then claim(game.JobId) end
         -- tetap di server ini selama masih ada pengirim siap atau trade sedang jalan
         local here = 0
         for _, p in ipairs(Players:GetPlayers()) do
@@ -976,12 +1000,13 @@ local function hopLoop()
             local best
             for jobId, sv in pairs(servers) do
                 local last = visited[jobId]
-                if jobId ~= game.JobId and (not last or os.time() - last > 300) then
+                if jobId ~= game.JobId and (not last or os.time() - last > 300) and not claimedByOther(jobId) then
                     -- prioritas: total points terbanyak di server itu
                     if not best or sv.pts > best.pts then best = sv end
                 end
             end
             if best then
+                claim(best.jobId)
                 visited[best.jobId] = os.time()
                 writeJson(VISITED_FILE, visited)
                 setPhase("main", "Akun utama: pindah ke server " .. best.n .. " pengirim, " .. best.pts .. " points")
