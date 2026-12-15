@@ -662,6 +662,7 @@ end
 ---------------------------------------------------------------- trade
 local Trade = remote("Trade")
 local tState, tClosed, tDone = nil, false, false
+local lastTradeAt = 0
 local function allowedSender(userId)
     local list = C.AcceptFrom
     if type(list) ~= "table" or #list == 0 then return true end
@@ -674,6 +675,7 @@ local function allowedSender(userId)
 end
 if Trade then
     Trade.OnClientEvent:Connect(function(kind, data, extra)
+        lastTradeAt = os.time()
         if kind == "state" and type(data) == "table" then tState = data
         elseif kind == "closed" then tClosed = true; tState = nil
         elseif kind == "requested" and tonumber(data) then
@@ -962,8 +964,12 @@ local function hopLoop()
         end
         local servers = readyServers()
         local mine = servers[game.JobId]
-        local busy = tState ~= nil
-        if busy or (mine and mine.n > 0 and os.time() - arrived < 240) then
+        -- tunggu sampai SEMUA pengirim siap di server ini selesai trade (antre satu per satu),
+        -- plus jeda 25 detik setelah trade terakhir supaya pengirim berikutnya sempat request.
+        -- Batas aman 15 menit per server.
+        local busy = tState ~= nil or os.time() - lastTradeAt < 25
+        local stayed = os.time() - arrived
+        if stayed < 900 and (busy or (mine and mine.n > 0)) then
             setPhase("main", "Akun utama: trade di server ini (" .. (mine and mine.n or 0) .. " siap)")
             task.wait(5)
         else
