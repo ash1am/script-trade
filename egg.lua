@@ -36,11 +36,15 @@ local function writeJson(file, data)
     if writefile then pcall(writefile, file, HttpService:JSONEncode(data)) end
 end
 
+-- setelan per akun (egg_hub_config_<nama>.json), supaya master dan akun utama di satu PC tidak tertukar;
+-- file bersama egg_hub_config.json tetap dipakai sebagai cadangan
+local CFG_OWN = "egg_hub_config_" .. LP.Name .. ".json"
 local C = getgenv().EggHub
 if type(C) == "table" then
-    writeJson(CFG_FILE, C)
+    writeJson(CFG_OWN, C)
+    if C.Role ~= "master" then writeJson(CFG_FILE, C) end
 else
-    C = readJson(CFG_FILE) or {}
+    C = readJson(CFG_OWN) or readJson(CFG_FILE) or {}
     getgenv().EggHub = C
 end
 local function def(k, v) if C[k] == nil then C[k] = v end end
@@ -401,6 +405,11 @@ if fbOn then
     task.spawn(function()
         while alive() do
             pcall(pushState)
+            if C.Role == "main" then
+                -- daftar kecil untuk akun master: di server mana akun utama ini dan berapa points-nya
+                pcall(call, "PUT", "/mains/" .. ME, { jobId = game.JobId, placeId = game.PlaceId, points = getPoints(),
+                    players = #Players:GetPlayers(), updated = os.time() })
+            end
             task.wait(15)
         end
     end)
@@ -728,6 +737,20 @@ if Trade then
         lastTradeAt = os.time()
         if kind == "state" and type(data) == "table" then tState = data
         elseif kind == "closed" then tClosed = true; tState = nil
+        elseif kind == "requested" and tonumber(data) and C.Role == "master" then
+            -- master: hanya terima dari akun utama (role "main" di Firebase), tidak dari pengirim / pengumpul
+            task.spawn(function()
+                local p = Players:GetPlayerByUserId(data)
+                local ok, r = false, nil
+                if p then ok, r = call("GET", "/bots/" .. fbKey(p.Name) .. "/state/role") end
+                if ok and r == "main" then
+                    log("Master: terima request dari akun utama " .. p.Name)
+                    task.wait(0.3)
+                    pcall(Trade.FireServer, Trade, "answer", data, true)
+                else
+                    log("Master: abaikan request dari " .. (p and p.Name or tostring(data)))
+                end
+            end)
         elseif kind == "requested" and tonumber(data) then
             local p = Players:GetPlayerByUserId(data)
             if allowedSender(data) then
@@ -1079,6 +1102,35 @@ local function hopLoop()
     local leaveNow, lastMainCheck = false, 0
     claim(game.JobId)
     while alive() do
+        -- akun master: kalau master ada di server ini dan points di atas batasnya, kirim semua ke master;
+        -- kalau master sedang menuju server ini, tunggu di sini
+        local holdForMaster = false
+        local mOk, ms = call("GET", "/master")
+        if mOk and type(ms) == "table" and ms.by and os.time() - (tonumber(ms.t) or 0) < 90 then
+            local minM = tonumber(ms.min) or 5000
+            local mp = findPlayer(ms.by)
+            local pts = getPoints() or 0
+            if mp and pts >= minM and tState == nil then
+                holdForMaster = true
+                setPhase("main", "Akun utama: kirim points ke master " .. mp.Name)
+                log("Master " .. mp.Name .. " di server ini, kirim " .. pts .. " points")
+                local okM, res = sendPoints(mp)
+                if okM then
+                    log("Terkirim " .. tostring(res) .. " points ke master")
+                    addTrade({ master = mp.Name, points = res, ok = true })
+                else
+                    log("Kirim ke master gagal: " .. tostring(res))
+                    task.wait(3)
+                end
+            elseif not mp and pts >= minM and ms.jobId == game.JobId and fbKey(tostring(ms.target)) == ME then
+                holdForMaster = true
+                setPhase("main", "Akun utama: menunggu master datang")
+                task.wait(3)
+            end
+        end
+        if holdForMaster then
+            arrived = os.time()
+        else
         if os.time() - lastClaimPut > 60 and not leaveNow then claim(game.JobId) end
         -- dua akun utama di satu server: yang namanya lebih besar (urutan huruf) pindah
         if not leaveNow and tState == nil and os.time() - lastMainCheck > 20 then
@@ -1136,6 +1188,57 @@ local function hopLoop()
                 task.wait(10)
             end
         end
+        end
+    end
+end
+
+---------------------------------------------------------------- akun master
+-- Master hanya mengambil points dari akun utama yang sudah melewati batas (MasterMin),
+-- tidak pernah menerima dari pengirim atau pengumpul.
+local function masterFlow()
+    local MIN = tonumber(C.MasterMin) or 5000
+    setPhase("master", "Akun master")
+    log("Mode master: ambil points dari akun utama di atas " .. MIN .. " points")
+    if not fbOn then log("Firebase belum diisi (Remote), master tidak bisa mencari akun utama") end
+    local tried = {}
+    while alive() and fbOn do
+        local now = os.time()
+        local ok, mains = call("GET", "/mains")
+        local here, best = nil, nil
+        if ok and type(mains) == "table" then
+            for name, mm in pairs(mains) do
+                local pts = type(mm) == "table" and tonumber(mm.points) or 0
+                if type(mm) == "table" and mm.jobId and now - (tonumber(mm.updated) or 0) < 60 and pts >= MIN then
+                    if mm.jobId == game.JobId and findPlayer(name) then
+                        here = name
+                    elseif (not tried[mm.jobId] or now - tried[mm.jobId] > 120) and (tonumber(mm.players) or 0) < 8 then
+                        if not best or pts > best.pts then
+                            best = { name = name, jobId = mm.jobId, placeId = mm.placeId, pts = pts }
+                        end
+                    end
+                end
+            end
+        end
+        local busy = tState ~= nil or now - lastTradeAt < 20
+        if here or busy then
+            call("PUT", "/master", { by = ME, target = here or "", jobId = game.JobId, min = MIN, t = now })
+            setPhase("master", "Master: menunggu " .. tostring(here or "trade") .. " kirim points")
+            task.wait(4)
+        elseif best then
+            call("PUT", "/master", { by = ME, target = best.name, jobId = best.jobId, min = MIN, t = now })
+            tried[best.jobId] = now
+            setPhase("master", "Master: pindah ke server " .. best.name)
+            log("Ke server " .. best.name .. " (" .. best.pts .. " points)")
+            task.wait(2)
+            lastTeleportError = nil
+            pcall(function() TeleportService:TeleportToPlaceInstance(best.placeId or game.PlaceId, best.jobId, LP) end)
+            waitUntil(function() return lastTeleportError ~= nil end, 25)
+            if lastTeleportError then log("Pindah gagal, cari akun utama lain") end
+        else
+            call("PUT", "/master", { by = ME, target = "", jobId = game.JobId, min = MIN, t = now })
+            setPhase("master", "Master: menunggu akun utama mencapai " .. MIN .. " points")
+            task.wait(10)
+        end
     end
 end
 
@@ -1150,7 +1253,7 @@ end
 
 local okMain, err = xpcall(function()
     log("Role: " .. tostring(C.Role) .. (isPrivate() and " | private server" or " | public server"))
-    if C.Role == "main" then mainFlow() else senderFlow() end
+    if C.Role == "main" then mainFlow() elseif C.Role == "master" then masterFlow() else senderFlow() end
 end, debug.traceback)
 if not okMain then
     notify("ERROR: " .. tostring(err):sub(1, 150))
