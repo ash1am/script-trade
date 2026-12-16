@@ -928,7 +928,7 @@ local function readyServers()
     local minPts = tonumber(C.MinPoints) or 30
     local function add(st)
         local pts = type(st) == "table" and tonumber(st.points) or 0
-        if type(st) == "table" and st.jobId and st.updated and now - st.updated < 60 and pts > minPts then
+        if type(st) == "table" and st.jobId and st.updated and now - st.updated < 180 and pts > minPts then
             local sv = servers[st.jobId] or { jobId = st.jobId, placeId = st.placeId, n = 0, pts = 0 }
             sv.n = sv.n + 1
             sv.pts = sv.pts + pts
