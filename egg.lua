@@ -932,6 +932,9 @@ local function readyServers()
             local sv = servers[st.jobId] or { jobId = st.jobId, placeId = st.placeId, n = 0, pts = 0 }
             sv.n = sv.n + 1
             sv.pts = sv.pts + pts
+            -- jumlah pemain terbaru yang dilaporkan pengirim (game ini maks 8 per server)
+            local pl = tonumber(st.players)
+            if pl and (not sv.playersAt or st.updated > sv.playersAt) then sv.players, sv.playersAt = pl, st.updated end
             servers[st.jobId] = sv
         end
     end
@@ -1038,7 +1041,8 @@ local function hopLoop()
             local cands = {}
             for jobId, sv in pairs(servers) do
                 local last = visited[jobId]
-                if jobId ~= game.JobId and (not last or os.time() - last > 300) and not claimedByOther(jobId) then
+                if jobId ~= game.JobId and (not last or os.time() - last > 300) and not claimedByOther(jobId)
+                    and (sv.players or 0) < 8 then
                     table.insert(cands, sv)
                 end
             end
