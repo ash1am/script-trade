@@ -1055,7 +1055,6 @@ local function hopLoop()
         local stayed = os.time() - arrived
         if stayed < 900 and not leaveNow and (busy or (mine and mine.n > 0)) then
             setPhase("main", "Akun utama: trade di server ini (" .. (mine and mine.n or 0) .. " siap)")
-            pcall(approachCollector)
             task.wait(5)
         else
             local cands = {}
