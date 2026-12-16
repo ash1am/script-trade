@@ -1004,6 +1004,25 @@ local function otherMainHere()
     return nil
 end
 
+-- akun utama jalan mendekati pengumpul di server ini (posisinya dibagikan pengirim lewat /collect/<jobId>),
+-- supaya pengumpul tidak perlu jalan jauh dulu sebelum trade
+local lastApproach = 0
+local function approachCollector()
+    if tState ~= nil or os.time() - lastApproach < 8 then return end
+    lastApproach = os.time()
+    local ok, c = call("GET", "/collect/" .. fbKey(game.JobId))
+    if not (ok and type(c) == "table" and type(c.pos) == "table" and tonumber(c.pos[1])) then return end
+    if os.time() - (tonumber(c.t) or 0) > 90 or fbKey(c.name or "") == ME then return end
+    local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    local target = Vector3.new(tonumber(c.pos[1]), tonumber(c.pos[2]), tonumber(c.pos[3]))
+    local flat = Vector3.new(root.Position.X - target.X, 0, root.Position.Z - target.Z)
+    if flat.Magnitude < 7 then return end
+    local dir = flat.Magnitude > 0.1 and flat.Unit or Vector3.new(1, 0, 0)
+    log("Jalan ke pengumpul " .. tostring(c.name))
+    goTo(target + dir * 3, 20, 5)
+end
+
 local function hopLoop()
     local visited = readJson(VISITED_FILE) or {}
     local arrived = os.time()
@@ -1036,6 +1055,7 @@ local function hopLoop()
         local stayed = os.time() - arrived
         if stayed < 900 and not leaveNow and (busy or (mine and mine.n > 0)) then
             setPhase("main", "Akun utama: trade di server ini (" .. (mine and mine.n or 0) .. " siap)")
+            pcall(approachCollector)
             task.wait(5)
         else
             local cands = {}
