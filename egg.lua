@@ -308,7 +308,8 @@ local function callAlt(method, path, body)
     local url = base .. path .. ".json"
     local json = body ~= nil and HttpService:JSONEncode(body) or "null"
     local ok, res = pcall(function()
-        if method == "GET" then return game:HttpGet(url) end
+        -- HttpGet di Delta menyimpan cache per alamat: tambah penanda unik supaya data selalu terbaru
+        if method == "GET" then return game:HttpGet(url .. "?nc=" .. tostring(os.time()) .. tostring(math.random(1000, 9999))) end
         if method == "POST" then return game:HttpPost(url, json, "application/json") end
         return game:HttpPost(url .. "?x-http-method-override=" .. method, json, "application/json")
     end)
@@ -344,6 +345,26 @@ local lastTeleportError = nil
 local function pushState()
     local now = os.time()
     call("PUT", "/index/" .. ME, now)
+    if useAlt then
+        -- mode HttpPost (Delta): kirim status ringkas, isi besar (stats/tas/debug) sering gagal terkirim
+        local short = {}
+        for i = 1, math.min(#recentLog, 12) do short[i] = recentLog[i] end
+        call("PUT", "/bots/" .. ME .. "/state", {
+            name = LP.Name,
+            userId = LP.UserId,
+            role = C.Role,
+            phase = phase,
+            private = isPrivate(),
+            jobId = game.JobId,
+            placeId = game.PlaceId,
+            players = #Players:GetPlayers(),
+            points = getPoints(),
+            host = "delta",
+            log = short,
+            updated = now,
+        })
+        return
+    end
     call("PUT", "/bots/" .. ME .. "/state", {
         name = LP.Name,
         userId = LP.UserId,
