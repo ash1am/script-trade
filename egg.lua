@@ -350,7 +350,7 @@ local function pushState()
         local short = {}
         for i = 1, math.min(#recentLog, 8) do
             -- hanya huruf ASCII, maks 90 karakter per baris (HttpPost Delta gagal untuk isi tertentu)
-            short[i] = tostring(recentLog[i]):gsub("[^\32-\126]", "?"):sub(1, 90)
+            short[i] = tostring(recentLog[i]):gsub("[^%w%s%.:%-]", " "):sub(1, 90)
         end
         local st = {
             name = LP.Name,
