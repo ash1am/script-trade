@@ -975,12 +975,50 @@ local function claim(jobId)
     lastClaimPut = os.time()
 end
 
+-- klaim server tujuan dengan cek ulang, supaya dua akun utama tidak memilih server yang sama bersamaan
+local function tryClaim(jobId)
+    local ok, c = call("GET", "/claims/" .. jobId)
+    if ok and type(c) == "table" and c.by ~= ME and os.time() - (tonumber(c.t) or 0) < CLAIM_TTL then return false end
+    claim(jobId)
+    task.wait(1 + math.random() * 1.5)
+    local ok2, c2 = call("GET", "/claims/" .. jobId)
+    if ok2 and type(c2) == "table" and c2.by ~= ME then return false end
+    return true
+end
+-- akun utama lain di server ini (dicek lewat role di Firebase)
+local roleCache = {}
+local function otherMainHere()
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then
+            local key = fbKey(p.Name)
+            if roleCache[key] == nil then
+                local ok, r = call("GET", "/bots/" .. key .. "/state/role")
+                roleCache[key] = (ok and r == "main") and "main" or false
+            end
+            if roleCache[key] == "main" then return p.Name end
+        end
+    end
+    return nil
+end
+
 local function hopLoop()
     local visited = readJson(VISITED_FILE) or {}
     local arrived = os.time()
+    local leaveNow, lastMainCheck = false, 0
     claim(game.JobId)
     while alive() do
-        if os.time() - lastClaimPut > 60 then claim(game.JobId) end
+        if os.time() - lastClaimPut > 60 and not leaveNow then claim(game.JobId) end
+        -- dua akun utama di satu server: yang namanya lebih besar (urutan huruf) pindah
+        if not leaveNow and tState == nil and os.time() - lastMainCheck > 20 then
+            lastMainCheck = os.time()
+            local other = otherMainHere()
+            if other and fbKey(other) < ME then
+                leaveNow = true
+                visited[game.JobId] = os.time()
+                writeJson(VISITED_FILE, visited)
+                log("Akun utama lain (" .. other .. ") sudah di server ini, pindah")
+            end
+        end
         -- tetap di server ini selama masih ada pengirim siap atau trade sedang jalan
         local here = 0
         for _, p in ipairs(Players:GetPlayers()) do
@@ -993,20 +1031,24 @@ local function hopLoop()
         -- Batas aman 15 menit per server.
         local busy = tState ~= nil or os.time() - lastTradeAt < 25
         local stayed = os.time() - arrived
-        if stayed < 900 and (busy or (mine and mine.n > 0)) then
+        if stayed < 900 and not leaveNow and (busy or (mine and mine.n > 0)) then
             setPhase("main", "Akun utama: trade di server ini (" .. (mine and mine.n or 0) .. " siap)")
             task.wait(5)
         else
-            local best
+            local cands = {}
             for jobId, sv in pairs(servers) do
                 local last = visited[jobId]
                 if jobId ~= game.JobId and (not last or os.time() - last > 300) and not claimedByOther(jobId) then
-                    -- prioritas: total points terbanyak di server itu
-                    if not best or sv.pts > best.pts then best = sv end
+                    table.insert(cands, sv)
                 end
             end
+            -- prioritas: total points terbanyak; klaim dicek ulang supaya tidak tabrakan dengan akun utama lain
+            table.sort(cands, function(a, b) return a.pts > b.pts end)
+            local best
+            for i = 1, math.min(#cands, 5) do
+                if tryClaim(cands[i].jobId) then best = cands[i] break end
+            end
             if best then
-                claim(best.jobId)
                 visited[best.jobId] = os.time()
                 writeJson(VISITED_FILE, visited)
                 setPhase("main", "Akun utama: pindah ke server " .. best.n .. " pengirim, " .. best.pts .. " points")
