@@ -292,10 +292,33 @@ end
 ---------------------------------------------------------------- Firebase
 local httpRequest = (syn and syn.request) or request or http_request or (fluxus and fluxus.request)
 local R = C.Remote or {}
-local fbOn = httpRequest and type(R.Url) == "string" and R.Url ~= "" and type(R.Key) == "string" and #R.Key >= 32
+local fbOn = type(R.Url) == "string" and R.Url ~= "" and type(R.Key) == "string" and #R.Key >= 32
 local base = fbOn and (R.Url:gsub("/+$", "") .. "/" .. R.Key .. "/egg") or nil
+-- Delta (Android): request() gagal ("Operation was aborted"), tapi game:HttpGet / game:HttpPost jalan.
+-- Mode cadangan: GET lewat HttpGet, tulis lewat HttpPost + ?x-http-method-override=PUT/PATCH/DELETE (didukung REST Firebase).
+local useAlt = (httpRequest == nil)
+local function decodeBody(s)
+    if type(s) == "string" and s ~= "" and s ~= "null" then
+        local ok2, data = pcall(function() return HttpService:JSONDecode(s) end)
+        if ok2 then return true, data end
+    end
+    return true, nil
+end
+local function callAlt(method, path, body)
+    local url = base .. path .. ".json"
+    local json = body ~= nil and HttpService:JSONEncode(body) or "null"
+    local ok, res = pcall(function()
+        if method == "GET" then return game:HttpGet(url) end
+        if method == "POST" then return game:HttpPost(url, json, "application/json") end
+        return game:HttpPost(url .. "?x-http-method-override=" .. method, json, "application/json")
+    end)
+    if not ok then return false end
+    if type(res) == "string" and res:find('"error"', 1, true) and res:sub(1, 1) == "{" and res:find("Permission", 1, true) then return false end
+    return decodeBody(res)
+end
 local function call(method, path, body)
     if not fbOn then return false end
+    if useAlt then return callAlt(method, path, body) end
     local ok, res = pcall(function()
         return httpRequest({
             Url = base .. path .. ".json",
@@ -304,14 +327,15 @@ local function call(method, path, body)
             Body = body ~= nil and HttpService:JSONEncode(body) or nil,
         })
     end)
-    if not ok or type(res) ~= "table" then return false end
+    if not ok then
+        -- request() tidak bisa dipakai di executor ini: pindah ke HttpGet/HttpPost untuk seterusnya
+        useAlt = true
+        return callAlt(method, path, body)
+    end
+    if type(res) ~= "table" then return false end
     local code = tonumber(res.StatusCode) or 0
     if code < 200 or code >= 300 then return false end
-    if type(res.Body) == "string" and res.Body ~= "" and res.Body ~= "null" then
-        local ok2, data = pcall(function() return HttpService:JSONDecode(res.Body) end)
-        if ok2 then return true, data end
-    end
-    return true, nil
+    return decodeBody(res.Body)
 end
 local function fbKey(s) return (tostring(s):gsub("[%.%$#%[%]/]", "_")) end
 local ME = fbKey(LP.Name)
