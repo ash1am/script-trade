@@ -386,6 +386,12 @@ local function youVariants(rulePart)
     return out
 end
 
+local untradeableKinds = {}
+local function isUntradeable(kind)
+    kind = tostring(kind)
+    return untradeableKinds[kind] or kind:find("_temp$") ~= nil
+end
+
 local function findFlatInBag(reqList)
     if #reqList == 0 then return nil end
 
@@ -420,7 +426,7 @@ local function findFlatInBag(reqList)
         local categories = { "pets", "toys", "food", "transport" }
         for _, cat in ipairs(categories) do
             for uId, it in pairs(inventory[cat] or {}) do
-                if not alreadyListed[uId] and not usedUniques[uId] then
+                if not alreadyListed[uId] and not usedUniques[uId] and not isUntradeable(it.id) then
                     local db = ItemDB[cat] and ItemDB[cat][it.id]
                     local petName = (db and db.name or it.id):lower()
 
@@ -671,7 +677,20 @@ task.spawn(function()
     upsertStatusMessage()
     local lastRefresh = 0
     local lastPostAt = 0
-    local slotCap, slotCapUntil = 3, 0
+    -- Batas listing per akun: diingat permanen (file + getgenv), tidak di-reset tiap 10 menit
+    local capKey = "AdoptMeSlotCap_" .. LocalPlayer.Name
+    local capFile = "adoptme_slotcap_" .. LocalPlayer.Name .. ".txt"
+    local function loadCap()
+        if tonumber(Cfg.MaxListings) then return tonumber(Cfg.MaxListings) end
+        if getgenv()[capKey] then return getgenv()[capKey] end
+        local ok, v = pcall(function() return isfile and isfile(capFile) and tonumber(readfile(capFile)) end)
+        return (ok and v) or 3
+    end
+    local function saveCap(n)
+        getgenv()[capKey] = n
+        if writefile then pcall(writefile, capFile, tostring(n)) end
+    end
+    local slotCap, slotCapUntil = loadCap(), 0
 
     while getgenv().AdoptMeTradeBotSession == mySession do
         task.wait(2)
@@ -745,9 +764,6 @@ task.spawn(function()
                         break
                     end
                 end
-                if not matchedThemRule and #activeRules > 0 then
-                    matchedThemRule = activeRules[1].THEM
-                end
 
                 local counters = lData.counters
                 if counters and type(counters) == "table" and matchedThemRule then
@@ -789,8 +805,9 @@ task.spawn(function()
         if getgenv().AdoptMeTradeBotSession ~= mySession then break end
 
         -- 3. Auto Create Listing per Slot
-        if tick() > slotCapUntil then slotCap = 3 end
-        if activeCount < slotCap and tick() - lastPostAt > 6 then
+        -- Kalau ternyata ada listing lebih banyak dari batas yang diingat, naikkan batasnya
+        if activeCount > slotCap then slotCap = activeCount saveCap(slotCap) end
+        if tick() > slotCapUntil and activeCount < slotCap and tick() - lastPostAt > 6 then
             for rIdx, r in ipairs(activeRules) do
                 if not ruleSatisfied[rIdx] and activeCount < slotCap then
                     local uniques = findMultipleItemsInBag(r.YOU)
@@ -818,11 +835,23 @@ task.spawn(function()
                             local errStr = tostring(res)
                             warn("[TradeBot] Gagal post listing:", errStr)
                             if errStr:find("MaxConcurrentListings") or errStr:find("max_concurrent_listings") then
-                                slotCap = math.max(0, activeCount)
-                                slotCapUntil = tick() + 600
-                                warn(string.format("[TradeBot] Batas listing penuh (server). Bot berhenti memasang listing baru selama 10 menit (terbaca %d listing).", activeCount))
+                                if activeCount > 0 then
+                                    slotCap = activeCount
+                                    saveCap(slotCap)
+                                else
+                                    -- data listing belum terbaca: jangan simpan, cukup tunggu 10 menit
+                                    slotCapUntil = tick() + 600
+                                end
+                                warn(string.format("[TradeBot] Batas listing akun ini: %d. Bot tidak akan mencoba melebihi batas ini lagi.", slotCap))
                                 pcall(function() TradeHubHelper.refresh_async() end)
-                            elseif errStr:find("TradeRestrictionViolated") or errStr:find("entry requirements") then
+                            elseif errStr:find("is not tradeable") then
+                                local bad = errStr:match('"message":"([%w_]+) is not tradeable"')
+                                if bad then
+                                    untradeableKinds[bad] = true
+                                    warn("[TradeBot] Item tidak bisa di-trade, dilewati: " .. bad)
+                                end
+                                task.wait(2)
+                            elseif errStr:find("entry requirements") then
                                 Cfg.Paused = true
                                 notify("Trade Hub", "Akun ini belum memenuhi syarat Trade Hub. Bot Trade Hub dijeda.")
                                 warn("[TradeBot] Akun belum memenuhi syarat Trade Hub, bot Trade Hub dijeda")
