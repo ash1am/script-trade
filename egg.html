@@ -46,6 +46,7 @@ pre{margin:6px 0 0;padding:8px;border-radius:8px;background:var(--card);overflow
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
 th{font-size:13px;color:var(--mute)}
+.sortb{all:unset;cursor:pointer;color:inherit;font:inherit;white-space:nowrap}.sortb:hover{color:var(--text,inherit);text-decoration:underline}.sortb:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 td.num{font-variant-numeric:tabular-nums;text-align:right}
 h2{font-size:22px;padding-block:8px 12px}
 .ok{color:var(--emk);font-weight:600}.no{color:var(--bad);font-weight:600}
@@ -105,7 +106,20 @@ const S = { url: store.get('tb_url') || '', key: store.get('tb_key') || '' };
 const PHASE = { mulai:'Mulai', tutorial:'Tutorial', join_private:'Masuk private server', ready:'Siap trade', trading:'Trade', ke_public:'Pindah ke public', afk:'AFK', main:'Akun utama' };
 const ONLINE = 45, HIDE = 86400, PURGE = 86400;
 const SEL = new Set();
-const F = { status: store.get('eg_status') || 'online', phase: 'all', q: '', view: store.get('eg_view') || 'table', open: null };
+const F = { status: store.get('eg_status') || 'online', phase: 'all', q: '', view: store.get('eg_view') || 'table', open: null, sort: store.get('eg_sort') || '', dir: Number(store.get('eg_dir')) || -1 };
+// urutan tabel: klik judul kolom (klik lagi = balik arah)
+const SORTS = {
+  name: a => (a.st.name || a.n).toLowerCase(),
+  status: a => (isOn(a.st, LAST.now) ? 1 : 0),
+  phase: a => PHASE[a.st.phase] || a.st.phase || '',
+  players: a => Number(a.st.players) || 0,
+  points: a => Number(a.st.points) || 0,
+  tutorial: a => (a.st.tutorialDone ? 1 : 0),
+  traded: a => (a.st.traded ? 1 : 0),
+  updated: a => Number(a.st.updated) || 0,
+};
+const lastLog = st => { const l = (st.log || [])[0] || ''; return l.replace(/^\d\d:\d\d:\d\d /, ''); };
+const isCollectorAcct = st => st.phase === 'ready' && (st.log || []).some(l => /jadi pengumpul|pengumpul: terima/.test(l)) && !(st.log || []).some(l => /berhenti jadi pengumpul|pengumpul di server ini sekarang/.test(l));
 let LAST = null;
 
 async function api(path, method = 'GET', body) {
@@ -266,6 +280,16 @@ function renderList() {
       `<button class="chip" type="button" data-ph="${esc(p)}" aria-pressed="${F.phase === p}">${esc(PHASE[p] || p)}<small>${k}</small></button>`).join('');
   const q = F.q.trim().toLowerCase();
   const rows = byStatus.filter(a => (F.phase === 'all' || (a.st.phase || '–') === F.phase) && (!q || (a.st.name || a.n).toLowerCase().includes(q)));
+  if (F.sort && SORTS[F.sort]) {
+    const key = SORTS[F.sort];
+    rows.sort((a, z) => {
+      const ma = a.st.role === 'main' ? 1 : 0, mz = z.st.role === 'main' ? 1 : 0;
+      if (ma !== mz) return mz - ma; // akun utama tetap di atas
+      const x = key(a), y = key(z);
+      return (x < y ? -1 : x > y ? 1 : 0) * F.dir || (a.st.name || a.n).localeCompare(z.st.name || z.n);
+    });
+  }
+  const th = (k, label, right) => `<th${right ? ' style="text-align:right"' : ''}><button type="button" class="sortb" data-sort="${k}" aria-label="Urutkan menurut ${label}">${label}${F.sort === k ? (F.dir < 0 ? ' ▼' : ' ▲') : ' <span class="muted">⇅</span>'}</button></th>`;
   $('viewTable').setAttribute('aria-pressed', F.view === 'table');
   $('viewCards').setAttribute('aria-pressed', F.view === 'cards');
 
@@ -274,17 +298,25 @@ function renderList() {
     $('list').innerHTML = `<div class="grid">${rows.slice(0, 120).map(a => card(a.n, bots[a.n], now)).join('')}</div>` +
       (rows.length > 120 ? `<p class="muted">Menampilkan 120 dari ${rows.length}. Pakai filter atau pencarian.</p>` : '');
   } else {
-    $('list').innerHTML = `<div style="overflow-x:auto"><table><thead><tr><th><input type="checkbox" id="selAll" aria-label="Pilih semua yang tampil"></th><th>Akun</th><th>Status</th><th>Tahap</th><th>Server</th><th style="text-align:right">Points</th><th>Tutorial</th><th>Trade</th><th>Update</th></tr></thead><tbody>` +
+    $('list').innerHTML = `<div style="overflow-x:auto"><table><thead><tr><th><input type="checkbox" id="selAll" aria-label="Pilih semua yang tampil"></th>${th('name', 'Akun')}${th('status', 'Status')}${th('phase', 'Tahap')}<th>Keterangan</th>${th('players', 'Server')}${th('points', 'Points', true)}${th('tutorial', 'Tutorial')}${th('traded', 'Trade')}${th('updated', 'Update')}</tr></thead><tbody>` +
       rows.map(a => {
         const st = a.st, on = isOn(st, now);
-        const main = `<tr class="acc" data-open="${esc(a.n)}"><td>${st.role === 'main' ? '' : `<input type="checkbox" data-sel="${esc(a.n)}" ${SEL.has(a.n) ? 'checked' : ''} aria-label="Pilih ${esc(st.name || a.n)}">`}</td><td><span class="mini"><span class="dot ${on ? 'on' : ''}"></span><b>${esc(st.name || a.n)}</b>${st.role === 'main' ? ' <span class="tag main">Utama</span>' : ''}</span></td>
+        const main = `<tr class="acc" data-open="${esc(a.n)}"><td>${st.role === 'main' ? '' : `<input type="checkbox" data-sel="${esc(a.n)}" ${SEL.has(a.n) ? 'checked' : ''} aria-label="Pilih ${esc(st.name || a.n)}">`}</td><td><span class="mini"><span class="dot ${on ? 'on' : ''}"></span><b>${esc(st.name || a.n)}</b>${st.role === 'main' ? ' <span class="tag main">Utama</span>' : ''}${isCollectorAcct(st) ? ' <span class="tag">Pengumpul</span>' : ''}</span></td>
           <td>${on ? 'Online' : 'Offline'}</td><td>${esc(PHASE[st.phase] || st.phase || '–')}</td>
+          <td class="muted" style="max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(lastLog(st))}">${esc(lastLog(st)) || '–'}</td>
           <td>${st.private ? 'Private' : 'Public'} · ${st.players ?? '–'}</td><td class="num">${fmt(st.points)}</td>
           <td>${st.tutorialDone ? 'Selesai' : 'Belum'}</td><td>${st.traded ? 'Sudah' : 'Belum'}</td><td class="muted">${ago(st.updated)}</td></tr>`;
-        const det = F.open === a.n ? `<tr class="det"><td colspan="9">${card(a.n, bots[a.n], now)}</td></tr>` : '';
+        const det = F.open === a.n ? `<tr class="det"><td colspan="10">${card(a.n, bots[a.n], now)}</td></tr>` : '';
         return main + det;
       }).join('') + '</tbody></table></div>';
   }
+  $('list').querySelectorAll('[data-sort]').forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    const k = b.dataset.sort;
+    if (F.sort === k) F.dir = -F.dir; else { F.sort = k; F.dir = (k === 'name' || k === 'phase') ? 1 : -1; }
+    store.set('eg_sort', F.sort); store.set('eg_dir', String(F.dir));
+    renderList();
+  });
   $('list').querySelectorAll('[data-retrade]').forEach(b => b.onclick = e => { e.stopPropagation(); retrade(b.dataset.retrade, b); });
   $('list').querySelectorAll('[data-sel]').forEach(c => {
     c.onclick = e => e.stopPropagation();
