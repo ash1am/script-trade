@@ -348,21 +348,26 @@ local function pushState()
     if useAlt then
         -- mode HttpPost (Delta): kirim status ringkas, isi besar (stats/tas/debug) sering gagal terkirim
         local short = {}
-        for i = 1, math.min(#recentLog, 12) do short[i] = recentLog[i] end
-        call("PUT", "/bots/" .. ME .. "/state", {
+        for i = 1, math.min(#recentLog, 8) do
+            -- hanya huruf ASCII, maks 90 karakter per baris (HttpPost Delta gagal untuk isi tertentu)
+            short[i] = tostring(recentLog[i]):gsub("[^\32-\126]", "?"):sub(1, 90)
+        end
+        local st = {
             name = LP.Name,
-            userId = LP.UserId,
             role = C.Role,
             phase = phase,
-            private = isPrivate(),
             jobId = game.JobId,
             placeId = game.PlaceId,
             players = #Players:GetPlayers(),
             points = getPoints(),
             host = "delta",
-            log = short,
             updated = now,
-        })
+        }
+        st.log = short
+        if call("PUT", "/bots/" .. ME .. "/state", st) then return end
+        st.log = nil -- coba lagi tanpa log
+        if call("PUT", "/bots/" .. ME .. "/state", st) then return end
+        call("PUT", "/bots/" .. ME .. "/state", { role = C.Role, phase = phase, jobId = game.JobId, host = "delta-min", updated = now })
         return
     end
     call("PUT", "/bots/" .. ME .. "/state", {
