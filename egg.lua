@@ -1166,16 +1166,7 @@ local function readyServers()
     if ok and type(list) == "table" then
         for _, st in pairs(list) do add(st) end
     end
-    if next(servers) == nil then
-        -- cadangan: baca semua /bots (pengirim lama / egg.lua)
-        local ok2, bots = call("GET", "/bots")
-        if ok2 and type(bots) == "table" then
-            for _, bt in pairs(bots) do
-                local st = type(bt) == "table" and bt.state
-                if type(st) == "table" and st.role ~= "main" and st.phase == "ready" then add(st) end
-            end
-        end
-    end
+    -- (cadangan baca seluruh /bots dihapus: ribuan akun = beberapa MB tiap putaran)
     return servers
 end
 
@@ -1379,8 +1370,42 @@ local function masterFlow()
     setPhase("master", "Akun master")
     log("Mode master: diam di server ini, akun utama datang kirim points (di atas " .. MIN .. ") + pet/buah/telur")
     if not fbOn then log("Firebase belum diisi (Remote), akun utama tidak bisa menemukan master") end
-    local fullSince
+    local fullSince, lastPrune = nil, 0
+    -- bersih-bersih Firebase: entri /ready dan /claims lama (akun mati/facelock, server lama) dihapus
+    -- supaya akun utama tidak mengunduh ratusan KB tiap beberapa detik
+    local function prune()
+        local now = os.time()
+        for _, spec in ipairs({ { "/ready", "updated", 900 }, { "/claims", "t", 900 } }) do
+            local ok, list = call("GET", spec[1])
+            if ok and type(list) == "table" then
+                local del, n = {}, 0
+                for k, v in pairs(list) do
+                    local t = type(v) == "table" and tonumber(v[spec[2]]) or 0
+                    if now - t > spec[3] then
+                        del[k] = false
+                        n = n + 1
+                        if n >= 500 then break end
+                    end
+                end
+                if n > 0 then
+                    -- PATCH dengan null = hapus banyak sekaligus (false diganti null di bawah)
+                    local body = HttpService:JSONEncode(del):gsub(":false", ":null")
+                    if not useAlt then
+                        pcall(function()
+                            httpRequest({ Url = base .. spec[1] .. ".json", Method = "PATCH",
+                                Headers = { ["Content-Type"] = "application/json" }, Body = body })
+                        end)
+                    end
+                    log("Bersihkan " .. n .. " entri lama di " .. spec[1])
+                end
+            end
+        end
+    end
     while alive() and fbOn do
+        if os.time() - lastPrune > 300 then
+            lastPrune = os.time()
+            pcall(prune)
+        end
         local now = os.time()
         local players = #Players:GetPlayers()
         call("PUT", "/master", { by = ME, target = "", jobId = game.JobId, placeId = game.PlaceId,
