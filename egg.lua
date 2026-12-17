@@ -401,14 +401,19 @@ local function addTrade(entry)
     call("POST", "/bots/" .. ME .. "/trades", entry)
 end
 
+local myItemCount -- diisi di bawah (setelah fungsi pet/buah/telur)
 if fbOn then
     task.spawn(function()
         while alive() do
             pcall(pushState)
             if C.Role == "main" then
                 -- daftar kecil untuk akun master: di server mana akun utama ini dan berapa points-nya
-                pcall(call, "PUT", "/mains/" .. ME, { jobId = game.JobId, placeId = game.PlaceId, points = getPoints(),
-                    items = myItemCount(), players = #Players:GetPlayers(), updated = os.time() })
+                pcall(function()
+                    local items = 0
+                    if myItemCount then pcall(function() items = myItemCount() end) end
+                    call("PUT", "/mains/" .. ME, { jobId = game.JobId, placeId = game.PlaceId, points = getPoints(),
+                        items = items, players = #Players:GetPlayers(), updated = os.time() })
+                end)
             end
             task.wait(15)
         end
@@ -821,7 +826,7 @@ local function myEggTools()
     return list
 end
 local noPetsUntil = 0
-local function myItemCount()
+myItemCount = function()
     if os.time() < (noPetsUntil or 0) then return 0 end
     local ok, n = pcall(function() return #myPetIds() + #myFruitTools() + #myEggTools() end)
     return ok and n or 0
