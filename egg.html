@@ -59,6 +59,10 @@ h2{font-size:22px;padding-block:8px 12px}
 tr.acc{cursor:pointer}tr.acc:hover td{background:var(--card)}
 tr.det td{background:var(--card)}
 .mini{display:inline-flex;align-items:center;gap:6px}
+.inv h4{margin:6px 0 2px;font-size:14px;display:flex;justify-content:space-between}
+.inv ul{list-style:none;margin:0;padding:0;max-height:200px;overflow:auto;font-size:14px}
+.inv li{display:flex;justify-content:space-between;gap:10px;padding:2px 0;border-bottom:1px dashed var(--line)}
+.inv li b{font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -90,6 +94,8 @@ tr.det td{background:var(--card)}
     <span class="muted" id="autoDel">Akun offline lebih dari 1 hari dihapus otomatis.</span>
   </div>
   <div id="list" style="padding-bottom:24px"><p class="muted">Akun muncul setelah script Egg Hub berjalan dengan Remote terisi.</p></div>
+  <h2>Isi tas akun utama &amp; master</h2>
+  <div class="grid" id="inv"><p class="muted">Muncul setelah akun utama/master menjalankan Egg Hub versi terbaru.</p></div>
   <h2>Riwayat trade</h2>
   <div style="overflow-x:auto;padding-bottom:40px"><table>
     <thead><tr><th>Waktu</th><th>Akun</th><th>Arah</th><th style="text-align:right">Points</th><th>Hasil</th></tr></thead>
@@ -248,6 +254,7 @@ async function load() {
   ].map(([l, v]) => `<div class="tile"><b>${v}</b><span>${l}</span></div>`).join('');
 
   LAST = { bots, names, now };
+  try { renderInv(await api('/inv') || {}, now); } catch {}
   for (const n of [...SEL]) if (!bots[n]) SEL.delete(n);
   renderList();
   purgeOld(bots, now);
@@ -259,6 +266,25 @@ async function load() {
     <td class="num">${h.points ? fmt(h.points) : '–'}</td>
     <td>${h.ok ? '<span class="ok">Berhasil</span>' : '<span class="no">Gagal</span> <span class="muted">' + esc(h.reason || '') + '</span>'}</td></tr>`).join('')
     : '<tr><td colspan="5" class="muted">Belum ada trade.</td></tr>';
+}
+
+function renderInv(inv, now) {
+  const KIND = [['pets', 'Pet di tas'], ['fruits', 'Buah'], ['eggs', 'Telur'], ['pen', 'Pet di kandang']];
+  const names = Object.keys(inv).sort((a, z) => ((inv[a].role === 'master') ? -1 : 0) - ((inv[z].role === 'master') ? -1 : 0) || a.localeCompare(z));
+  if (!names.length) return;
+  $('inv').innerHTML = names.map(n => {
+    const v = inv[n] || {};
+    const on = now - (v.t || 0) < 180;
+    const sec = KIND.map(([k, label]) => {
+      const list = Array.isArray(v[k]) ? v[k] : [];
+      const total = list.reduce((s, x) => s + (Number(x.c) || 0), 0);
+      return `<h4><span>${label}</span><span class="muted">${total}</span></h4>` +
+        (list.length ? `<ul>${list.map(x => `<li><span>${esc(x.n)}</span><b>×${Number(x.c) || 0}</b></li>`).join('')}</ul>` : '<p class="muted" style="margin:0">Kosong</p>');
+    }).join('');
+    return `<article class="card inv"><h3><span class="dot ${on ? 'on' : ''}"></span>${esc(n)}
+      <span class="tag ${v.role === 'master' ? '' : 'main'}">${v.role === 'master' ? 'Master' : 'Utama'}</span></h3>
+      <span class="muted">Update ${ago(v.t)}</span>${sec}</article>`;
+  }).join('');
 }
 
 function isOn(st, now) { return now - ((st || {}).updated || 0) < ONLINE; }
