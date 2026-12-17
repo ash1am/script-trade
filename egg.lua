@@ -1239,6 +1239,7 @@ end
 
 local masterInfo
 local masterTripUntil = 0
+local masterSession = false
 local function hopLoop()
     local visited = readJson(VISITED_FILE) or {}
     local arrived = os.time()
@@ -1256,7 +1257,11 @@ local function hopLoop()
             local mp = findPlayer(ms.by)
             local pts = getPoints() or 0
             local petCount = myItemCount()
-            if mp and (pts >= minM or petCount > 0) and tState == nil then
+            -- kirim ke master hanya kalau points di atas batas; sisa barang (lebih dari 8) dihabiskan
+            -- di kunjungan yang sama
+            if not mp or petCount == 0 then masterSession = false end
+            if mp and (pts >= minM or (masterSession and petCount > 0)) and tState == nil then
+                masterSession = true
                 holdForMaster = true
                 local itemsOnly = pts < minM
                 setPhase("main", "Akun utama: kirim ke master " .. mp.Name)
@@ -1273,7 +1278,7 @@ local function hopLoop()
                     log("Kirim ke master gagal: " .. tostring(res))
                     task.wait(3)
                 end
-            elseif not mp and (pts >= minM or petCount > 0) and ms.jobId == game.JobId and fbKey(tostring(ms.target)) == ME then
+            elseif not mp and pts >= minM and ms.jobId == game.JobId and fbKey(tostring(ms.target)) == ME then
                 holdForMaster = true
                 setPhase("main", "Akun utama: menunggu master datang")
                 task.wait(3)
@@ -1316,7 +1321,8 @@ local function hopLoop()
             if mi and mi.jobId and mi.jobId ~= game.JobId and (tonumber(mi.players) or 0) < 8
                 and os.time() >= (masterTripUntil or 0) then
                 local pts = getPoints() or 0
-                if pts >= (tonumber(mi.min) or 5000) or myItemCount() >= 8 then goMaster = true end
+                -- barang ikut terbawa saat points sudah di atas batas; tidak ke master hanya untuk barang
+                if pts >= (tonumber(mi.min) or 5000) then goMaster = true end
             end
             if goMaster then
                 masterTripUntil = os.time() + 120 -- kalau gagal masuk, jangan coba lagi selama 2 menit
@@ -1368,7 +1374,7 @@ local function masterFlow()
     -- Master diam di satu server; akun utama yang datang ke sini untuk kirim points/barang.
     local MIN = tonumber(C.MasterMin) or 5000
     setPhase("master", "Akun master")
-    log("Mode master: diam di server ini, akun utama datang kirim points (di atas " .. MIN .. ") + pet/buah/telur")
+    log("Mode master: diam di server ini, akun utama datang kalau points di atas " .. MIN .. " (pet/buah/telur ikut)")
     if not fbOn then log("Firebase belum diisi (Remote), akun utama tidak bisa menemukan master") end
     local fullSince, lastPrune = nil, 0
     -- bersih-bersih Firebase: entri /ready dan /claims lama (akun mati/facelock, server lama) dihapus
@@ -1432,7 +1438,7 @@ local function masterFlow()
             if ok2 and type(mains) == "table" then
                 for name, mm in pairs(mains) do
                     if type(mm) == "table" and mm.jobId == game.JobId and name ~= ME
-                        and ((tonumber(mm.items) or 0) > 0 or (tonumber(mm.points) or 0) >= MIN) then
+                        and ((tonumber(mm.points) or 0) >= MIN or (lastTradeAt > 0 and now - lastTradeAt < 60 and (tonumber(mm.items) or 0) > 0)) then
                         local p = findPlayer(name)
                         local tr = p and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
                         local me = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
