@@ -829,8 +829,20 @@ local function sendPoints(target, withPets)
     if #pets > 0 then
         -- tambah pet satu per satu dan pakai yang benar-benar diterima server
         -- (ada batas jumlah pet per trade; daftar yang terlalu panjang ditolak seluruhnya)
+        local MAX_ITEMS = 8 -- game: maksimal 8 barang (pet/telur/buah) per trade
+        local batch = {}
+        for i = 1, math.min(MAX_ITEMS, #pets) do batch[i] = pets[i] end
+        offer.pets = batch
+        pcall(Trade.FireServer, Trade, "offer", offer)
+        task.wait(0.8)
+        local gotBatch = tState and type(tState.mine) == "table" and type(tState.mine.pets) == "table" and #tState.mine.pets or 0
         local accepted, misses = {}, 0
+        if gotBatch >= #batch then
+            accepted = batch -- semua diterima sekaligus
+            pets = {}
+        end
         for _, id in ipairs(pets) do
+            if #accepted >= MAX_ITEMS then break end
             local try = table.clone(accepted)
             table.insert(try, id)
             offer.pets = try
