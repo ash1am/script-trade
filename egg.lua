@@ -782,7 +782,21 @@ local function findPlayer(name)
     end
 end
 
-local function sendPoints(target)
+-- pet di tas (Tool dengan atribut PetId); pet yang ada di kandang tidak ikut
+local function myPetIds()
+    local ids = {}
+    for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
+        if holder then
+            for _, t in ipairs(holder:GetChildren()) do
+                local id = t:IsA("Tool") and t:GetAttribute("PetId")
+                if id ~= nil then table.insert(ids, tostring(id)) end
+            end
+        end
+    end
+    return ids
+end
+
+local function sendPoints(target, withPets)
     local amount
     if C.Points == "all" then
         local bal = getPoints()
@@ -794,7 +808,9 @@ local function sendPoints(target)
     else
         amount = math.floor(tonumber(C.Points) or 0)
     end
-    if amount <= 0 then return false, "points kosong" end
+    local pets = withPets and myPetIds() or {}
+    if amount < 0 then amount = 0 end
+    if amount <= 0 and #pets == 0 then return false, "points kosong" end
 
     local tr = target.Character and target.Character:FindFirstChild("HumanoidRootPart")
     if tr then goTo(tr.Position) end
@@ -809,8 +825,8 @@ local function sendPoints(target)
     if not waitUntil(function() return tState ~= nil and tState.partner == target.UserId end, 30) then
         return false, "request tidak diterima"
     end
-    log("Trade terbuka, tawarkan " .. amount .. " points")
-    local offer = { pets = {}, chocolate = 0, fruits = {}, points = amount, eggs = {} }
+    log("Trade terbuka, tawarkan " .. amount .. " points" .. (#pets > 0 and (" + " .. #pets .. " pet") or ""))
+    local offer = { pets = pets, chocolate = 0, fruits = {}, points = amount, eggs = {} }
     pcall(Trade.FireServer, Trade, "offer", offer)
     task.wait(0.6)
     pcall(Trade.FireServer, Trade, "ready", true, { chocolate = 0, points = amount })
@@ -1110,14 +1126,15 @@ local function hopLoop()
             local minM = tonumber(ms.min) or 5000
             local mp = findPlayer(ms.by)
             local pts = getPoints() or 0
-            if mp and pts >= minM and tState == nil then
+            local petCount = #myPetIds()
+            if mp and (pts >= minM or petCount > 0) and tState == nil then
                 holdForMaster = true
-                setPhase("main", "Akun utama: kirim points ke master " .. mp.Name)
-                log("Master " .. mp.Name .. " di server ini, kirim " .. pts .. " points")
-                local okM, res = sendPoints(mp)
+                setPhase("main", "Akun utama: kirim points dan pet ke master " .. mp.Name)
+                log("Master " .. mp.Name .. " di server ini, kirim " .. pts .. " points + " .. petCount .. " pet")
+                local okM, res = sendPoints(mp, true)
                 if okM then
                     log("Terkirim " .. tostring(res) .. " points ke master")
-                    addTrade({ master = mp.Name, points = res, ok = true })
+                    addTrade({ master = mp.Name, points = res, pets = petCount, ok = true })
                 else
                     log("Kirim ke master gagal: " .. tostring(res))
                     task.wait(3)
