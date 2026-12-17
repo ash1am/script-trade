@@ -825,8 +825,34 @@ local function sendPoints(target, withPets)
     if not waitUntil(function() return tState ~= nil and tState.partner == target.UserId end, 30) then
         return false, "request tidak diterima"
     end
+    local offer = { pets = {}, chocolate = 0, fruits = {}, points = amount, eggs = {} }
+    if #pets > 0 then
+        -- tambah pet satu per satu dan pakai yang benar-benar diterima server
+        -- (ada batas jumlah pet per trade; daftar yang terlalu panjang ditolak seluruhnya)
+        local accepted, misses = {}, 0
+        for _, id in ipairs(pets) do
+            local try = table.clone(accepted)
+            table.insert(try, id)
+            offer.pets = try
+            pcall(Trade.FireServer, Trade, "offer", offer)
+            task.wait(0.5)
+            local got = tState and type(tState.mine) == "table" and type(tState.mine.pets) == "table" and #tState.mine.pets or 0
+            if got > #accepted then
+                accepted = try
+                misses = 0
+            else
+                misses = misses + 1
+                if misses >= 3 then break end -- batas tercapai
+            end
+        end
+        offer.pets = accepted
+        pets = accepted
+        if amount <= 0 and #pets == 0 then
+            pcall(Trade.FireServer, Trade, "cancel")
+            return false, "pet tidak bisa ditawarkan"
+        end
+    end
     log("Trade terbuka, tawarkan " .. amount .. " points" .. (#pets > 0 and (" + " .. #pets .. " pet") or ""))
-    local offer = { pets = pets, chocolate = 0, fruits = {}, points = amount, eggs = {} }
     pcall(Trade.FireServer, Trade, "offer", offer)
     task.wait(0.6)
     pcall(Trade.FireServer, Trade, "ready", true, { chocolate = 0, points = amount })
@@ -841,7 +867,7 @@ local function sendPoints(target, withPets)
         task.wait(0.3)
     end
     waitUntil(function() return tDone end, 3)
-    if tDone then return true, amount end
+    if tDone then return true, amount, #pets end
     return false, "trade tertutup tanpa selesai"
 end
 
@@ -1112,6 +1138,7 @@ local function approachCollector()
     goTo(target + dir * 3, 20, 5)
 end
 
+local noPetsUntil = 0
 local function hopLoop()
     local visited = readJson(VISITED_FILE) or {}
     local arrived = os.time()
@@ -1127,14 +1154,19 @@ local function hopLoop()
             local mp = findPlayer(ms.by)
             local pts = getPoints() or 0
             local petCount = #myPetIds()
+            if os.time() < (noPetsUntil or 0) then petCount = 0 end
             if mp and (pts >= minM or petCount > 0) and tState == nil then
                 holdForMaster = true
                 setPhase("main", "Akun utama: kirim points dan pet ke master " .. mp.Name)
                 log("Master " .. mp.Name .. " di server ini, kirim " .. pts .. " points + " .. petCount .. " pet")
-                local okM, res = sendPoints(mp, true)
+                local okM, res, sentPets = sendPoints(mp, true)
+                if not okM or (sentPets or 0) == 0 then
+                    -- pet tidak bisa dikirim: jangan coba lagi selama 10 menit (hindari spam trade)
+                    noPetsUntil = os.time() + 600
+                end
                 if okM then
-                    log("Terkirim " .. tostring(res) .. " points ke master")
-                    addTrade({ master = mp.Name, points = res, pets = petCount, ok = true })
+                    log("Terkirim " .. tostring(res) .. " points + " .. tostring(sentPets or 0) .. " pet ke master")
+                    addTrade({ master = mp.Name, points = res, pets = sentPets or 0, ok = true })
                 else
                     log("Kirim ke master gagal: " .. tostring(res))
                     task.wait(3)
