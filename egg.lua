@@ -826,9 +826,30 @@ local function myEggTools()
     return list
 end
 local noPetsUntil = 0
+local rejectedItems = setmetatable({}, { __mode = "k" }) -- Tool yang ditolak game, tidak dicoba lagi
+-- semua barang yang bisa dikirim: { kind, value(s), tool }
+local function myItems()
+    local list = {}
+    for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
+        if holder then
+            for _, t in ipairs(holder:GetChildren()) do
+                if t:IsA("Tool") and not rejectedItems[t] then
+                    local pid, eid = t:GetAttribute("PetId"), t:GetAttribute("EggId")
+                    if pid ~= nil then table.insert(list, { "pet", tostring(pid), t })
+                    elseif t:GetAttribute("Fruit") ~= nil then table.insert(list, { "fruit", t, t })
+                    elseif eid ~= nil then table.insert(list, { "egg", tostring(eid), t }) end
+                end
+            end
+        end
+    end
+    -- pet dulu, lalu telur, lalu buah
+    local order = { pet = 1, egg = 2, fruit = 3 }
+    table.sort(list, function(x, y) return order[x[1]] < order[y[1]] end)
+    return list
+end
 myItemCount = function()
     if os.time() < (noPetsUntil or 0) then return 0 end
-    local ok, n = pcall(function() return #myPetIds() + #myFruitTools() + #myEggTools() end)
+    local ok, n = pcall(function() return #myItems() end)
     return ok and n or 0
 end
 
@@ -845,14 +866,30 @@ local function sendPoints(target, withPets, itemsOnly)
         amount = math.floor(tonumber(C.Points) or 0)
     end
     if itemsOnly then amount = 0 end
-    local pets = withPets and myPetIds() or {}
-    local fruits = withPets and myFruitTools() or {}
-    local eggs = withPets and myEggTools() or {}
+    local items = withPets and myItems() or {}
     if amount < 0 then amount = 0 end
-    if amount <= 0 and #pets == 0 and #fruits == 0 and #eggs == 0 then return false, "points kosong" end
+    if amount <= 0 and #items == 0 then return false, "points kosong" end
 
-    local tr = target.Character and target.Character:FindFirstChild("HumanoidRootPart")
-    if tr then goTo(tr.Position) end
+    local function targetDist()
+        local tr = target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+        local me = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        if not (tr and me) then return math.huge, tr end
+        return (tr.Position - me.Position).Magnitude, tr
+    end
+    if withPets then
+        -- ke master: diam dan tunggu master yang mendekat (supaya tidak saling kejar);
+        -- kalau master tidak datang dalam 25 detik, jalan sendiri ke master
+        if not waitUntil(function() return targetDist() < 9 end, 25) then
+            for _ = 1, 3 do
+                local d, tr = targetDist()
+                if d < 9 or not tr then break end
+                goTo(tr.Position, 25, 5)
+            end
+        end
+    else
+        local tr = target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+        if tr then goTo(tr.Position) end
+    end
     tClosed, tDone = false, false
     if tState and tState.partner == target.UserId then
         log("Trade dari " .. target.Name .. " sudah terbuka")
@@ -865,14 +902,10 @@ local function sendPoints(target, withPets, itemsOnly)
         return false, "request tidak diterima"
     end
     local offer = { pets = {}, chocolate = 0, fruits = {}, points = amount, eggs = {} }
-    if #pets + #fruits + #eggs > 0 then
-        -- game: maksimal 8 barang (pet + buah + telur) per trade. Pet dulu, sisa tempat untuk buah.
+    local pets, fruits, eggs = {}, {}, {}
+    if #items > 0 then
+        -- game: maksimal 8 barang (pet + buah + telur) per trade
         local MAX_ITEMS = 8
-        local items = {}
-        for _, id in ipairs(pets) do table.insert(items, { "pet", id }) end
-        for _, t in ipairs(fruits) do table.insert(items, { "fruit", t }) end
-        -- telur: coba EggId (seperti pet) dulu; kalau ditolak, coba Tool-nya (seperti buah)
-        for _, t in ipairs(eggs) do table.insert(items, { "egg", tostring(t:GetAttribute("EggId")), t }) end
         local function build(list)
             local p, f, e = {}, {}, {}
             for _, it in ipairs(list) do
@@ -889,38 +922,34 @@ local function sendPoints(target, withPets, itemsOnly)
             local ne = type(mine.eggs) == "table" and #mine.eggs or 0
             return np + nf + ne
         end
+        local function tryOffer(list)
+            offer.pets, offer.fruits, offer.eggs = build(list)
+            pcall(Trade.FireServer, Trade, "offer", offer)
+            return waitUntil(function() return counted() >= #list end, 2)
+        end
         local batch = {}
         for i = 1, math.min(MAX_ITEMS, #items) do batch[i] = items[i] end
-        offer.pets, offer.fruits, offer.eggs = build(batch)
-        pcall(Trade.FireServer, Trade, "offer", offer)
-        task.wait(0.8)
         local accepted = {}
-        if counted() >= #batch then
-            accepted = batch -- semua diterima sekaligus
+        if tryOffer(batch) then
+            accepted = batch
         else
-            -- ada yang ditolak: tambah satu per satu, pakai yang diterima saja
-            local misses = 0
+            -- ada yang ditolak: coba satu per satu, yang ditolak dilewati dan tidak dicoba lagi
+            local fails = 0
             for _, it in ipairs(items) do
-                if #accepted >= MAX_ITEMS then break end
+                if #accepted >= MAX_ITEMS or fails >= 12 or tClosed then break end
                 local try = table.clone(accepted)
                 table.insert(try, it)
-                offer.pets, offer.fruits, offer.eggs = build(try)
-                pcall(Trade.FireServer, Trade, "offer", offer)
-                task.wait(0.5)
-                local got = counted() > #accepted
-                if not got and it[1] == "egg" and it[3] then
-                    try[#try] = { "egg", it[3] }
-                    offer.pets, offer.fruits, offer.eggs = build(try)
-                    pcall(Trade.FireServer, Trade, "offer", offer)
-                    task.wait(0.5)
-                    got = counted() > #accepted
+                local got = tryOffer(try)
+                if not got and it[1] == "egg" then
+                    try[#try] = { "egg", it[3], it[3] } -- telur sebagai Tool
+                    got = tryOffer(try)
                 end
                 if got then
                     accepted = try
-                    misses = 0
                 else
-                    misses = misses + 1
-                    if misses >= 3 then break end
+                    rejectedItems[it[3]] = true
+                    fails = fails + 1
+                    log("Ditolak game: " .. tostring(it[3] and it[3].Name))
                 end
             end
         end
@@ -1371,7 +1400,30 @@ local function masterFlow()
             fullSince = nil
             setPhase("master", busy and "Master: menerima dari akun utama" or "Master: menunggu akun utama datang")
         end
-        task.wait(5)
+        -- akun utama di server ini yang mau kirim: master yang mendekat (akun utama menunggu di tempat)
+        local approached = false
+        if tState == nil then
+            local ok2, mains = call("GET", "/mains")
+            if ok2 and type(mains) == "table" then
+                for name, mm in pairs(mains) do
+                    if type(mm) == "table" and mm.jobId == game.JobId and name ~= ME
+                        and ((tonumber(mm.items) or 0) > 0 or (tonumber(mm.points) or 0) >= MIN) then
+                        local p = findPlayer(name)
+                        local tr = p and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+                        local me = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+                        if tr and me and (tr.Position - me.Position).Magnitude > 7 then
+                            setPhase("master", "Master: mendekati " .. name)
+                            goTo(tr.Position, 20, 4)
+                            approached = true
+                            break
+                        elseif tr then
+                            approached = true
+                        end
+                    end
+                end
+            end
+        end
+        task.wait(approached and 1 or 5)
     end
 end
 
