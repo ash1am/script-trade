@@ -1217,6 +1217,8 @@ local function approachCollector()
     goTo(target + dir * 3, 20, 5)
 end
 
+local masterInfo
+local masterTripUntil = 0
 local function hopLoop()
     local visited = readJson(VISITED_FILE) or {}
     local arrived = os.time()
@@ -1227,7 +1229,9 @@ local function hopLoop()
         -- kalau master sedang menuju server ini, tunggu di sini
         local holdForMaster = false
         local mOk, ms = call("GET", "/master")
+        masterInfo = nil
         if mOk and type(ms) == "table" and ms.by and os.time() - (tonumber(ms.t) or 0) < 90 then
+            masterInfo = ms
             local minM = tonumber(ms.min) or 5000
             local mp = findPlayer(ms.by)
             local pts = getPoints() or 0
@@ -1286,6 +1290,23 @@ local function hopLoop()
             setPhase("main", "Akun utama: trade di server ini (" .. (mine and mine.n or 0) .. " siap)")
             task.wait(5)
         else
+            -- sudah selesai di server ini: kalau barang/points sudah cukup, datangi master dulu
+            local mi = masterInfo
+            local goMaster = false
+            if mi and mi.jobId and mi.jobId ~= game.JobId and (tonumber(mi.players) or 0) < 8
+                and os.time() >= (masterTripUntil or 0) then
+                local pts = getPoints() or 0
+                if pts >= (tonumber(mi.min) or 5000) or myItemCount() >= 8 then goMaster = true end
+            end
+            if goMaster then
+                masterTripUntil = os.time() + 120 -- kalau gagal masuk, jangan coba lagi selama 2 menit
+                setPhase("main", "Akun utama: datang ke master " .. tostring(mi.by))
+                log("Ke server master " .. tostring(mi.by) .. " (" .. (getPoints() or 0) .. " points, " .. myItemCount() .. " barang)")
+                lastTeleportError = nil
+                pcall(function() TeleportService:TeleportToPlaceInstance(mi.placeId or game.PlaceId, mi.jobId, LP) end)
+                waitUntil(function() return lastTeleportError ~= nil end, 20)
+                if lastTeleportError then log("Masuk server master gagal, lanjut keliling") end
+            else
             local cands = {}
             for jobId, sv in pairs(servers) do
                 local last = visited[jobId]
@@ -1314,6 +1335,7 @@ local function hopLoop()
                 setPhase("main", "Akun utama: menunggu pengirim siap")
                 task.wait(10)
             end
+            end
         end
         end
     end
@@ -1323,52 +1345,33 @@ end
 -- Master hanya mengambil points dari akun utama yang sudah melewati batas (MasterMin),
 -- tidak pernah menerima dari pengirim atau pengumpul.
 local function masterFlow()
+    -- Master diam di satu server; akun utama yang datang ke sini untuk kirim points/barang.
     local MIN = tonumber(C.MasterMin) or 5000
     setPhase("master", "Akun master")
-    log("Mode master: ambil points (di atas " .. MIN .. ") + semua pet/buah/telur dari akun utama")
-    if not fbOn then log("Firebase belum diisi (Remote), master tidak bisa mencari akun utama") end
-    local tried = {}
+    log("Mode master: diam di server ini, akun utama datang kirim points (di atas " .. MIN .. ") + pet/buah/telur")
+    if not fbOn then log("Firebase belum diisi (Remote), akun utama tidak bisa menemukan master") end
+    local fullSince
     while alive() and fbOn do
         local now = os.time()
-        local ok, mains = call("GET", "/mains")
-        local here, best = nil, nil
-        if ok and type(mains) == "table" then
-            for name, mm in pairs(mains) do
-                local pts = type(mm) == "table" and tonumber(mm.points) or 0
-                local items = type(mm) == "table" and tonumber(mm.items) or 0
-                if type(mm) == "table" and mm.jobId and now - (tonumber(mm.updated) or 0) < 60 and (pts >= MIN or items > 0) then
-                    if mm.jobId == game.JobId and findPlayer(name) then
-                        here = name
-                    elseif (not tried[mm.jobId] or now - tried[mm.jobId] > 120) and (tonumber(mm.players) or 0) < 8 then
-                        -- prioritas: yang points-nya di atas batas, lalu points terbanyak, lalu barang terbanyak
-                        local score = (pts >= MIN and 1e12 or 0) + pts * 100 + items
-                        if not best or score > best.score then
-                            best = { name = name, jobId = mm.jobId, placeId = mm.placeId, pts = pts, items = items, score = score }
-                        end
-                    end
-                end
+        local players = #Players:GetPlayers()
+        call("PUT", "/master", { by = ME, target = "", jobId = game.JobId, placeId = game.PlaceId,
+            players = players, min = MIN, t = now })
+        local busy = tState ~= nil or now - lastTradeAt < 30
+        if players >= 8 and not busy then
+            fullSince = fullSince or now
+            setPhase("master", "Master: server penuh, akun utama tidak bisa masuk")
+            if now - fullSince > 45 then
+                log("Server penuh terlalu lama, pindah ke server lain")
+                lastTeleportError = nil
+                pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
+                waitUntil(function() return lastTeleportError ~= nil end, 25)
+                fullSince = nil
             end
-        end
-        local busy = tState ~= nil or now - lastTradeAt < 20
-        if here or busy then
-            call("PUT", "/master", { by = ME, target = here or "", jobId = game.JobId, min = MIN, t = now })
-            setPhase("master", "Master: menunggu " .. tostring(here or "trade") .. " kirim points")
-            task.wait(4)
-        elseif best then
-            call("PUT", "/master", { by = ME, target = best.name, jobId = best.jobId, min = MIN, t = now })
-            tried[best.jobId] = now
-            setPhase("master", "Master: pindah ke server " .. best.name)
-            log("Ke server " .. best.name .. " (" .. best.pts .. " points, " .. best.items .. " barang)")
-            task.wait(2)
-            lastTeleportError = nil
-            pcall(function() TeleportService:TeleportToPlaceInstance(best.placeId or game.PlaceId, best.jobId, LP) end)
-            waitUntil(function() return lastTeleportError ~= nil end, 25)
-            if lastTeleportError then log("Pindah gagal, cari akun utama lain") end
         else
-            call("PUT", "/master", { by = ME, target = "", jobId = game.JobId, min = MIN, t = now })
-            setPhase("master", "Master: menunggu akun utama mencapai " .. MIN .. " points")
-            task.wait(10)
+            fullSince = nil
+            setPhase("master", busy and "Master: menerima dari akun utama" or "Master: menunggu akun utama datang")
         end
+        task.wait(5)
     end
 end
 
