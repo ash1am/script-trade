@@ -795,6 +795,18 @@ local function myPetIds()
     end
     return ids
 end
+-- buah di tas (Tool dengan atribut Fruit); game menerima Tool-nya langsung di daftar fruits
+local function myFruitTools()
+    local list = {}
+    for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
+        if holder then
+            for _, t in ipairs(holder:GetChildren()) do
+                if t:IsA("Tool") and t:GetAttribute("Fruit") ~= nil then table.insert(list, t) end
+            end
+        end
+    end
+    return list
+end
 
 local function sendPoints(target, withPets)
     local amount
@@ -809,8 +821,9 @@ local function sendPoints(target, withPets)
         amount = math.floor(tonumber(C.Points) or 0)
     end
     local pets = withPets and myPetIds() or {}
+    local fruits = withPets and myFruitTools() or {}
     if amount < 0 then amount = 0 end
-    if amount <= 0 and #pets == 0 then return false, "points kosong" end
+    if amount <= 0 and #pets == 0 and #fruits == 0 then return false, "points kosong" end
 
     local tr = target.Character and target.Character:FindFirstChild("HumanoidRootPart")
     if tr then goTo(tr.Position) end
@@ -826,45 +839,60 @@ local function sendPoints(target, withPets)
         return false, "request tidak diterima"
     end
     local offer = { pets = {}, chocolate = 0, fruits = {}, points = amount, eggs = {} }
-    if #pets > 0 then
-        -- tambah pet satu per satu dan pakai yang benar-benar diterima server
-        -- (ada batas jumlah pet per trade; daftar yang terlalu panjang ditolak seluruhnya)
-        local MAX_ITEMS = 8 -- game: maksimal 8 barang (pet/telur/buah) per trade
+    if #pets + #fruits > 0 then
+        -- game: maksimal 8 barang (pet + buah + telur) per trade. Pet dulu, sisa tempat untuk buah.
+        local MAX_ITEMS = 8
+        local items = {}
+        for _, id in ipairs(pets) do table.insert(items, { "pet", id }) end
+        for _, t in ipairs(fruits) do table.insert(items, { "fruit", t }) end
+        local function build(list)
+            local p, f = {}, {}
+            for _, it in ipairs(list) do
+                if it[1] == "pet" then table.insert(p, it[2]) else table.insert(f, it[2]) end
+            end
+            return p, f
+        end
+        local function counted()
+            local mine = tState and type(tState.mine) == "table" and tState.mine or {}
+            local np = type(mine.pets) == "table" and #mine.pets or 0
+            local nf = type(mine.fruits) == "table" and #mine.fruits or 0
+            return np + nf
+        end
         local batch = {}
-        for i = 1, math.min(MAX_ITEMS, #pets) do batch[i] = pets[i] end
-        offer.pets = batch
+        for i = 1, math.min(MAX_ITEMS, #items) do batch[i] = items[i] end
+        offer.pets, offer.fruits = build(batch)
         pcall(Trade.FireServer, Trade, "offer", offer)
         task.wait(0.8)
-        local gotBatch = tState and type(tState.mine) == "table" and type(tState.mine.pets) == "table" and #tState.mine.pets or 0
-        local accepted, misses = {}, 0
-        if gotBatch >= #batch then
+        local accepted = {}
+        if counted() >= #batch then
             accepted = batch -- semua diterima sekaligus
-            pets = {}
-        end
-        for _, id in ipairs(pets) do
-            if #accepted >= MAX_ITEMS then break end
-            local try = table.clone(accepted)
-            table.insert(try, id)
-            offer.pets = try
-            pcall(Trade.FireServer, Trade, "offer", offer)
-            task.wait(0.5)
-            local got = tState and type(tState.mine) == "table" and type(tState.mine.pets) == "table" and #tState.mine.pets or 0
-            if got > #accepted then
-                accepted = try
-                misses = 0
-            else
-                misses = misses + 1
-                if misses >= 3 then break end -- batas tercapai
+        else
+            -- ada yang ditolak: tambah satu per satu, pakai yang diterima saja
+            local misses = 0
+            for _, it in ipairs(items) do
+                if #accepted >= MAX_ITEMS then break end
+                local try = table.clone(accepted)
+                table.insert(try, it)
+                offer.pets, offer.fruits = build(try)
+                pcall(Trade.FireServer, Trade, "offer", offer)
+                task.wait(0.5)
+                if counted() > #accepted then
+                    accepted = try
+                    misses = 0
+                else
+                    misses = misses + 1
+                    if misses >= 3 then break end
+                end
             end
         end
-        offer.pets = accepted
-        pets = accepted
-        if amount <= 0 and #pets == 0 then
+        pets, fruits = build(accepted)
+        offer.pets, offer.fruits = pets, fruits
+        if amount <= 0 and #accepted == 0 then
             pcall(Trade.FireServer, Trade, "cancel")
-            return false, "pet tidak bisa ditawarkan"
+            return false, "pet/buah tidak bisa ditawarkan"
         end
     end
-    log("Trade terbuka, tawarkan " .. amount .. " points" .. (#pets > 0 and (" + " .. #pets .. " pet") or ""))
+    log("Trade terbuka, tawarkan " .. amount .. " points" .. (#pets > 0 and (" + " .. #pets .. " pet") or "") .. (#fruits > 0 and (" + " .. #fruits .. " buah") or ""))
     pcall(Trade.FireServer, Trade, "offer", offer)
     task.wait(0.6)
     pcall(Trade.FireServer, Trade, "ready", true, { chocolate = 0, points = amount })
@@ -879,7 +907,7 @@ local function sendPoints(target, withPets)
         task.wait(0.3)
     end
     waitUntil(function() return tDone end, 3)
-    if tDone then return true, amount, #pets end
+    if tDone then return true, amount, #pets + #fruits end
     return false, "trade tertutup tanpa selesai"
 end
 
@@ -1165,19 +1193,19 @@ local function hopLoop()
             local minM = tonumber(ms.min) or 5000
             local mp = findPlayer(ms.by)
             local pts = getPoints() or 0
-            local petCount = #myPetIds()
+            local petCount = #myPetIds() + #myFruitTools()
             if os.time() < (noPetsUntil or 0) then petCount = 0 end
             if mp and (pts >= minM or petCount > 0) and tState == nil then
                 holdForMaster = true
                 setPhase("main", "Akun utama: kirim points dan pet ke master " .. mp.Name)
-                log("Master " .. mp.Name .. " di server ini, kirim " .. pts .. " points + " .. petCount .. " pet")
+                log("Master " .. mp.Name .. " di server ini, kirim " .. pts .. " points + " .. petCount .. " pet/buah")
                 local okM, res, sentPets = sendPoints(mp, true)
                 if not okM or (sentPets or 0) == 0 then
                     -- pet tidak bisa dikirim: jangan coba lagi selama 10 menit (hindari spam trade)
                     noPetsUntil = os.time() + 600
                 end
                 if okM then
-                    log("Terkirim " .. tostring(res) .. " points + " .. tostring(sentPets or 0) .. " pet ke master")
+                    log("Terkirim " .. tostring(res) .. " points + " .. tostring(sentPets or 0) .. " pet/buah ke master")
                     addTrade({ master = mp.Name, points = res, pets = sentPets or 0, ok = true })
                 else
                     log("Kirim ke master gagal: " .. tostring(res))
