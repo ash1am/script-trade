@@ -402,6 +402,51 @@ local function addTrade(entry)
 end
 
 local myItemCount -- diisi di bawah (setelah fungsi pet/buah/telur)
+-- isi tas untuk web: pet, buah, telur (dikelompokkan per nama) + pet di kandang
+local pushInventory
+local lastInvSig, lastInvAt = "", 0
+local function cleanName(n)
+    n = tostring(n or "?")
+    if useAlt then n = n:gsub("[^%w%s%+%%%.%-]", " ") end -- Delta: HttpPost gagal untuk karakter tertentu
+    return n:sub(1, 80)
+end
+pushInventory = function()
+    local groups = { pets = {}, fruits = {}, eggs = {} }
+    for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
+        if holder then
+            for _, t in ipairs(holder:GetChildren()) do
+                if t:IsA("Tool") then
+                    local kind = (t:GetAttribute("PetId") ~= nil and "pets") or (t:GetAttribute("Fruit") ~= nil and "fruits")
+                        or (t:GetAttribute("EggId") ~= nil and "eggs") or nil
+                    if kind then
+                        local n = cleanName(t.Name)
+                        groups[kind][n] = (groups[kind][n] or 0) + 1
+                    end
+                end
+            end
+        end
+    end
+    local pen = {}
+    pcall(function()
+        local list = HttpService:JSONDecode(LP:GetAttribute("PenPets") or "[]")
+        for _, p in ipairs(list) do
+            local n = cleanName(((p.Mutation and p.Mutation ~= "Normal") and (p.Mutation .. " ") or "") .. tostring(p.Species))
+            pen[n] = (pen[n] or 0) + 1
+        end
+    end)
+    local function toList(g)
+        local out = {}
+        for n, c in pairs(g) do table.insert(out, { n = n, c = c }) end
+        table.sort(out, function(x, y) return x.c > y.c or (x.c == y.c and x.n < y.n) end)
+        return out
+    end
+    local inv = { pets = toList(groups.pets), fruits = toList(groups.fruits), eggs = toList(groups.eggs), pen = toList(pen),
+        role = C.Role }
+    local sig = HttpService:JSONEncode(inv)
+    if sig == lastInvSig and os.time() - lastInvAt < 120 then return end
+    inv.t = os.time()
+    if call("PUT", "/inv/" .. ME, inv) then lastInvSig, lastInvAt = sig, os.time() end
+end
 if fbOn then
     task.spawn(function()
         while alive() do
@@ -415,6 +460,7 @@ if fbOn then
                         items = items, players = #Players:GetPlayers(), updated = os.time() })
                 end)
             end
+            if C.Role == "main" or C.Role == "master" then pcall(pushInventory) end
             task.wait(15)
         end
     end)
