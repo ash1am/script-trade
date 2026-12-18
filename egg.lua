@@ -11,7 +11,7 @@ local RS = game:GetService("ReplicatedStorage")
 local SG = game:GetService("StarterGui")
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
-local LP = Players.LocalPlayer
+local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil = 0, 0
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -821,7 +821,7 @@ do
             if type(msg) ~= "string" then return end
             local m = msg:lower()
             if m:find("trade") then log("Game: " .. msg) end
-            if m:find("trade done") then tDone = true end
+            if m:find("trade done") then tDone = true end if m:find("%f[%a]full%f[%A]") or m:find("no room") or m:find("no space") then fullSeenAt = os.time() log("Game: " .. msg) end
         end)
     end
 end
@@ -899,7 +899,7 @@ myItemCount = function()
     return ok and n or 0
 end
 
-local function sendPoints(target, withPets, itemsOnly)
+local function sendPoints(target, withPets, itemsOnly, skipItems)
     local amount
     if C.Points == "all" then
         local bal = getPoints()
@@ -912,7 +912,7 @@ local function sendPoints(target, withPets, itemsOnly)
         amount = math.floor(tonumber(C.Points) or 0)
     end
     if itemsOnly then amount = 0 end
-    local items = withPets and myItems() or {}
+    local items = (withPets and not skipItems) and myItems() or {}
     if amount < 0 then amount = 0 end
     if amount <= 0 and #items == 0 and not (withPets and (tonumber(LP:GetAttribute("Chocolate")) or 0) > 0) then return false, "points kosong" end
 
@@ -993,7 +993,7 @@ local function sendPoints(target, withPets, itemsOnly)
                 if got then
                     accepted = try
                 else
-                    rejectedItems[it[3]] = true
+                    if os.time() - fullSeenAt < 5 then masterFullUntil = os.time() + 600 log("Tas master penuh, pet/buah/telur ditunda 10 menit") break end rejectedItems[it[3]] = true
                     fails = fails + 1
                     log("Ditolak game: " .. tostring(it[3] and it[3].Name))
                 end
@@ -1302,7 +1302,7 @@ local function hopLoop()
             local minM = tonumber(ms.min) or 5000
             local mp = findPlayer(ms.by)
             local pts = getPoints() or 0
-            local petCount = myItemCount()
+            local mFull = ms.full == true or os.time() < masterFullUntil local petCount = mFull and 0 or myItemCount()
             -- kirim ke master hanya kalau points di atas batas; sisa barang (lebih dari 8) dihabiskan
             -- di kunjungan yang sama
             if not mp or petCount == 0 then masterSession = false end
@@ -1312,7 +1312,7 @@ local function hopLoop()
                 local itemsOnly = pts < minM
                 setPhase("main", "Akun utama: kirim ke master " .. mp.Name)
                 log("Master " .. mp.Name .. " di server ini, kirim " .. (itemsOnly and 0 or pts) .. " points + " .. petCount .. " pet/buah/telur")
-                local okM, res, sentPets = sendPoints(mp, true, itemsOnly)
+                local okM, res, sentPets = sendPoints(mp, true, itemsOnly, mFull)
                 if not okM or (sentPets or 0) == 0 then
                     -- pet tidak bisa dikirim: jangan coba lagi selama 10 menit (hindari spam trade)
                     noPetsUntil = os.time() + 600
@@ -1461,7 +1461,7 @@ local function masterFlow()
         local now = os.time()
         local players = #Players:GetPlayers()
         call("PUT", "/master", { by = ME, target = "", jobId = game.JobId, placeId = game.PlaceId,
-            players = players, min = MIN, t = now })
+            players = players, min = MIN, full = os.time() - fullSeenAt < 300, t = now })
         local busy = tState ~= nil or now - lastTradeAt < 30
         if players >= 8 and not busy then
             fullSince = fullSince or now
