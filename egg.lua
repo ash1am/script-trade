@@ -914,7 +914,7 @@ local function sendPoints(target, withPets, itemsOnly)
     if itemsOnly then amount = 0 end
     local items = withPets and myItems() or {}
     if amount < 0 then amount = 0 end
-    if amount <= 0 and #items == 0 then return false, "points kosong" end
+    if amount <= 0 and #items == 0 and not (withPets and (tonumber(LP:GetAttribute("Chocolate")) or 0) > 0) then return false, "points kosong" end
 
     local function targetDist()
         local tr = target.Character and target.Character:FindFirstChild("HumanoidRootPart")
@@ -947,7 +947,7 @@ local function sendPoints(target, withPets, itemsOnly)
     if not waitUntil(function() return tState ~= nil and tState.partner == target.UserId end, 30) then
         return false, "request tidak diterima"
     end
-    local offer = { pets = {}, chocolate = 0, fruits = {}, points = amount, eggs = {} }
+    local choc = withPets and math.floor(tonumber(LP:GetAttribute("Chocolate")) or 0) or 0 local offer = { pets = {}, chocolate = choc, fruits = {}, points = amount, eggs = {} }
     local pets, fruits, eggs = {}, {}, {}
     if #items > 0 then
         -- game: maksimal 8 barang (pet + buah + telur) per trade
@@ -1001,7 +1001,7 @@ local function sendPoints(target, withPets, itemsOnly)
         end
         pets, fruits, eggs = build(accepted)
         offer.pets, offer.fruits, offer.eggs = pets, fruits, eggs
-        if amount <= 0 and #accepted == 0 then
+        if amount <= 0 and #accepted == 0 and choc <= 0 then
             pcall(Trade.FireServer, Trade, "cancel")
             return false, "pet/buah/telur tidak bisa ditawarkan"
         end
@@ -1009,14 +1009,14 @@ local function sendPoints(target, withPets, itemsOnly)
     log("Trade terbuka, tawarkan " .. amount .. " points" .. (#pets > 0 and (" + " .. #pets .. " pet") or "") .. (#fruits > 0 and (" + " .. #fruits .. " buah") or "") .. (#eggs > 0 and (" + " .. #eggs .. " telur") or ""))
     pcall(Trade.FireServer, Trade, "offer", offer)
     task.wait(0.6)
-    pcall(Trade.FireServer, Trade, "ready", true, { chocolate = 0, points = amount })
+    pcall(Trade.FireServer, Trade, "ready", true, { chocolate = choc, points = amount })
     local t0, lastReady = tick(), tick()
     while alive() and not tClosed and not tDone and tick() - t0 < 120 do
         if tState and not tState.readyMine and tick() - lastReady > 3 then
             lastReady = tick()
             pcall(Trade.FireServer, Trade, "offer", offer)
             task.wait(0.4)
-            pcall(Trade.FireServer, Trade, "ready", true, { chocolate = 0, points = amount })
+            pcall(Trade.FireServer, Trade, "ready", true, { chocolate = choc, points = amount })
         end
         task.wait(0.3)
     end
