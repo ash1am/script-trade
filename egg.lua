@@ -1283,7 +1283,7 @@ local function approachCollector()
     goTo(target + dir * 3, 20, 5)
 end
 
-local masterInfo
+local masterInfo local function pickMaster() local ok, list = call("GET", "/masters") local fresh = {} if ok and type(list) == "table" then for _, v in pairs(list) do if type(v) == "table" and v.by and os.time() - (tonumber(v.t) or 0) < 90 then table.insert(fresh, v) end end end if #fresh == 0 then return call("GET", "/master") end table.sort(fresh, function(a, b) return tostring(a.by) < tostring(b.by) end) for _, v in ipairs(fresh) do if findPlayer(v.by) then return true, v end end local open = {} for _, v in ipairs(fresh) do if (tonumber(v.players) or 0) < 8 and v.full ~= true then table.insert(open, v) end end if #open == 0 then open = fresh end local h = 0 for i = 1, #ME do h = (h * 31 + string.byte(ME, i)) % 1000003 end return true, open[h % #open + 1] end
 local masterTripUntil = 0
 local masterSession = false
 local function hopLoop()
@@ -1295,7 +1295,7 @@ local function hopLoop()
         -- akun master: kalau master ada di server ini dan points di atas batasnya, kirim semua ke master;
         -- kalau master sedang menuju server ini, tunggu di sini
         local holdForMaster = false
-        local mOk, ms = call("GET", "/master")
+        local mOk, ms = pickMaster()
         masterInfo = nil
         if mOk and type(ms) == "table" and ms.by and os.time() - (tonumber(ms.t) or 0) < 90 then
             masterInfo = ms
@@ -1460,7 +1460,7 @@ local function masterFlow()
         end
         local now = os.time()
         local players = #Players:GetPlayers()
-        call("PUT", "/master", { by = ME, target = "", jobId = game.JobId, placeId = game.PlaceId,
+        call("PUT", "/masters/" .. ME, { by = ME, target = "", jobId = game.JobId, placeId = game.PlaceId,
             players = players, min = MIN, full = os.time() - fullSeenAt < 300, t = now })
         local busy = tState ~= nil or now - lastTradeAt < 30
         if players >= 8 and not busy then
