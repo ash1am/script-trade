@@ -1191,7 +1191,7 @@ if Trade then
     end)
 end
 
-local VISITED_FILE = "egg_hub_visited.json"
+if Trade then task.spawn(function() local openFor, openAt = nil, 0 while alive() do local st = tState if st and st.partner then if openFor ~= st.partner then openFor, openAt = st.partner, os.time() end if hasStuff(st.theirs) or hasStuff(st.mine) then openAt = os.time() elseif os.time() - openAt > 30 then local p = Players:GetPlayerByUserId(st.partner) log("Trade dengan " .. (p and p.Name or tostring(st.partner)) .. " kosong 30 detik, dibatalkan") pcall(Trade.FireServer, Trade, "cancel") openAt = os.time() end else openFor = nil end task.wait(1) end end) end local VISITED_FILE = "egg_hub_visited.json"
 local function readyServers()
     local now, servers = os.time(), {}
     local minPts = tonumber(C.MinPoints) or 30
