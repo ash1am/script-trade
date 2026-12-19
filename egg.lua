@@ -11,7 +11,7 @@ local RS = game:GetService("ReplicatedStorage")
 local SG = game:GetService("StarterGui")
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
-local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil = 0, 0
+local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil = 0, 0, 0
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -821,7 +821,7 @@ do
             if type(msg) ~= "string" then return end
             local m = msg:lower()
             if m:find("trade") then log("Game: " .. msg) end
-            if m:find("trade done") then tDone = true end if m:find("%f[%a]full%f[%A]") or m:find("no room") or m:find("no space") then fullSeenAt = os.time() log("Game: " .. msg) end
+            if m:find("trade done") then tDone = true end if m:find("%f[%a]full%f[%A]") or m:find("no room") or m:find("no space") then fullSeenAt = os.time() if m:find("fruit") then fruitFullUntil = os.time() + 600 else masterFullUntil = os.time() + 600 end log("Game: " .. msg) end
         end)
     end
 end
@@ -882,7 +882,7 @@ local function myItems()
                 if t:IsA("Tool") and not rejectedItems[t] then
                     local pid, eid = t:GetAttribute("PetId"), t:GetAttribute("EggId")
                     if pid ~= nil then table.insert(list, { "pet", tostring(pid), t })
-                    elseif t:GetAttribute("Fruit") ~= nil then table.insert(list, { "fruit", t, t })
+                    elseif t:GetAttribute("Fruit") ~= nil and os.time() >= fruitFullUntil then table.insert(list, { "fruit", t, t })
                     elseif eid ~= nil then table.insert(list, { "egg", tostring(eid), t }) end
                 end
             end
@@ -1312,8 +1312,8 @@ local function hopLoop()
                 local itemsOnly = pts < minM
                 setPhase("main", "Akun utama: kirim ke master " .. mp.Name)
                 log("Master " .. mp.Name .. " di server ini, kirim " .. (itemsOnly and 0 or pts) .. " points + " .. petCount .. " pet/buah/telur")
-                local okM, res, sentPets = sendPoints(mp, true, itemsOnly, mFull)
-                if not okM or (sentPets or 0) == 0 then
+                local okM, res, sentPets = sendPoints(mp, true, itemsOnly, mFull or os.time() < noPetsUntil)
+                if not okM or ((sentPets or 0) == 0 and petCount > 0) then
                     -- pet tidak bisa dikirim: jangan coba lagi selama 10 menit (hindari spam trade)
                     noPetsUntil = os.time() + 600
                 end
