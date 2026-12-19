@@ -874,7 +874,7 @@ end
 local noPetsUntil = 0
 local rejectedItems = setmetatable({}, { __mode = "k" }) -- Tool yang ditolak game, tidak dicoba lagi
 -- semua barang yang bisa dikirim: { kind, value(s), tool }
-local function myItems()
+local function myItems() local keptSpare = false
     local list = {}
     for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
         if holder then
@@ -882,7 +882,7 @@ local function myItems()
                 if t:IsA("Tool") and not rejectedItems[t] then
                     local pid, eid = t:GetAttribute("PetId"), t:GetAttribute("EggId")
                     if pid ~= nil then table.insert(list, { "pet", tostring(pid), t })
-                    elseif t:GetAttribute("Fruit") ~= nil and os.time() >= fruitFullUntil then table.insert(list, { "fruit", t, t })
+                    elseif t:GetAttribute("Fruit") ~= nil and os.time() >= fruitFullUntil then if not keptSpare and t:GetAttribute("Fruit") == (C.GardenFruit or "Iron Pinecone") and (tonumber(t:GetAttribute("XP")) or 0) < (tonumber(C.GardenMinXP) or 1e33) then keptSpare = true else table.insert(list, { "fruit", t, t }) end
                     elseif eid ~= nil then table.insert(list, { "egg", tostring(eid), t }) end
                 end
             end
