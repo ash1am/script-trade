@@ -1356,6 +1356,7 @@ local function hopLoop()
         -- plus jeda 25 detik setelah trade terakhir supaya pengirim berikutnya sempat request.
         -- Batas aman 15 menit per server.
         local busy = tState ~= nil or os.time() - lastTradeAt < 25
+        pcall(function() local gOk, gl = call("GET", "/glitch") local gHere, gBest = false, nil if gOk and type(gl) == "table" then for _, g in pairs(gl) do if type(g) == "table" and g.jobId and os.time() - (tonumber(g.t) or 0) < 600 then if g.jobId == game.JobId then gHere = true elseif not gBest and (tonumber(g.players) or 0) < 8 and not claimedByOther(g.jobId) then gBest = g end end end end if gHere then mine = mine or { n = 0, pts = 0 } if (mine.n or 0) < 1 then mine.n = 1 end elseif gBest and not busy and tryClaim(gBest.jobId) then visited[gBest.jobId] = os.time() writeJson(VISITED_FILE, visited) log("Buah GLITCHED di server " .. tostring(gBest.jobId):sub(1, 8) .. " (" .. tostring(gBest.by) .. "), langsung ke sana") lastTeleportError = nil pcall(function() TeleportService:TeleportToPlaceInstance(gBest.placeId or game.PlaceId, gBest.jobId, LP) end) waitUntil(function() return lastTeleportError ~= nil end, 20) end end)
         local stayed = os.time() - arrived
         if stayed < 900 and not leaveNow and (busy or (mine and mine.n > 0)) then
             setPhase("main", "Akun utama: trade di server ini (" .. (mine and mine.n or 0) .. " siap)")
