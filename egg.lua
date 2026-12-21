@@ -1434,17 +1434,17 @@ local function myGlitchCount()
     end
     return n
 end
-local function glitchTreeNear(pos)
+local function glitchTreeNear(pos, zoneN)
     local zones = workspace:FindFirstChild("Lobby") and workspace.Lobby:FindFirstChild("TreeZones")
     if not zones then return nil end
     local best, bd
     for _, z in ipairs(zones:GetChildren()) do
-        local trees = z:FindFirstChild("Trees")
+        local trees = (not zoneN or tonumber(z.Name:match("%d+")) == zoneN) and z:FindFirstChild("Trees")
         for _, t in ipairs(trees and trees:GetChildren() or {}) do
             if isGlitchedInst(t) and t:GetAttribute("State") ~= "Felled" and (tonumber(t:GetAttribute("Health")) or 1) > 0 then
                 local p = posOf(t)
                 local d = p and (p - pos).Magnitude
-                if d and d < 150 and (not bd or d < bd) then best, bd = t, d end
+                if d and (zoneN or d < 150) and (not bd or d < bd) then best, bd = t, d end
             end
         end
     end
@@ -1467,13 +1467,36 @@ local function glitchGroundNear(pos)
     return best
 end
 local function chaseGlitch(g)
-    local pos = Vector3.new(tonumber(g.x) or 0, tonumber(g.y) or 0, tonumber(g.z) or 0)
+    local zoneN = tonumber(g.zone)
     setPhase("master", "Master: kejar GLITCHED")
-    log("Kejar GLITCHED: " .. tostring(g.kind) .. " " .. tostring(g.fruit) .. " (dilaporkan " .. tostring(g.by) .. ")")
+    log("Kejar GLITCHED: " .. tostring(g.kind) .. " " .. tostring(g.fruit) .. (zoneN and (" di Zone " .. zoneN) or "") .. " (dilaporkan " .. tostring(g.by) .. ")")
+    local pos
+    if g.x then
+        pos = Vector3.new(tonumber(g.x) or 0, tonumber(g.y) or 0, tonumber(g.z) or 0)
+    elseif zoneN then
+        local t = glitchTreeNear(hrp().Position, zoneN)
+        pos = t and posOf(t)
+        if not pos then
+            local Travel = remote("Travel")
+            if Travel then pcall(Travel.FireServer, Travel, "Trees") task.wait(3) end
+            t = glitchTreeNear(hrp().Position, zoneN)
+            pos = t and posOf(t)
+        end
+        if not pos then
+            local okP, zp = call("GET", "/zonepos/" .. zoneN)
+            if okP and type(zp) == "table" and zp.x then pos = Vector3.new(zp.x, zp.y, zp.z) end
+        end
+        if not pos then
+            local zones = workspace:FindFirstChild("Lobby") and workspace.Lobby:FindFirstChild("TreeZones")
+            local z = zones and zones:FindFirstChild("Zone" .. zoneN)
+            if z then for _, d in ipairs(z:GetDescendants()) do if d:IsA("BasePart") then pos = d.Position break end end end
+        end
+    end
+    if not pos then log("Posisi Zone " .. tostring(zoneN) .. " belum diketahui, tidak bisa kejar") return false end
     pcall(function() LP:RequestStreamAroundAsync(pos) end)
     goTo(pos, 150, 12)
     local n0 = myGlitchCount()
-    local tree = glitchTreeNear(pos)
+    local tree = glitchTreeNear(pos, zoneN)
     local spot = pos
     if tree then
         spot = posOf(tree) or pos
@@ -1525,7 +1548,7 @@ local function glitchCheck()
             local age = now - (tonumber(g.t) or 0)
             if age > 900 then
                 pcall(call, "DELETE", "/gtree/" .. k)
-            elseif age < 60 then
+            elseif age < (g.src == "announce" and 600 or 60) then
                 if g.jobId == game.JobId then
                     here = g
                 elseif g.kind == "pohon" and (tonumber(g.players) or 0) < 8 and now > (tonumber(gtTried[g.jobId]) or 0)
@@ -1659,58 +1682,39 @@ end
 
 local GARDEN_MIN_XP = tonumber(C.GardenMinXP) or 1e38 local GARDEN_FRUIT = C.GardenFruit or "Quantum Berry" local function gardenLoop() if C.Garden == false then return end local announced = false while alive() do task.wait(5) if LP:GetAttribute("GardenUnlocked") ~= true then if not announced then log("Garden belum terbuka di akun ini, fitur pot dilewati") announced = true end task.wait(55) elseif tState == nil and os.time() - lastTradeAt > 20 then pcall(function() local plots = workspace:FindFirstChild("Plots") local plot = plots and plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId"))) local garden = plot and plot:FindFirstChild("Base") and plot.Base:FindFirstChild("Garden") local prompt = garden and garden:FindFirstChild("GardenPrompt", true) if not prompt then return end local planted = garden:FindFirstChild("PlantedFruit") local cur = tostring(LP:GetAttribute("GardenFruit") or "") if cur ~= "" and planted then local xp = tonumber(planted:GetAttribute("XP")) or 0 local pf = tostring(planted:GetAttribute("Fruit") or "") local wrong = pf ~= "" and not pf:find(GARDEN_FRUIT, 1, true) and not cur:find(GARDEN_FRUIT, 1, true) if not gardenSeenOnce then gardenSeenOnce = true pcall(function() local okG, g = call("GET", "/garden/" .. ME) if okG and g == nil then call("PUT", "/garden/" .. ME, { fruit = pf, at = os.time(), xp0 = xp, partial = true }) end end) end if xp >= GARDEN_MIN_XP or wrong then pcall(function() local okG, g = call("GET", "/garden/" .. ME) local at = okG and type(g) == "table" and tonumber(g.at) or nil call("POST", "/gardenlog/" .. ME, { t = os.time(), sec = at and (os.time() - at) or -1, xp = xp, xp0 = okG and type(g) == "table" and g.xp0 or nil, partial = okG and type(g) == "table" and g.partial or nil, mut = tostring(planted:GetAttribute("Mutation") or ""), fruit = pf, wrong = wrong }) call("DELETE", "/garden/" .. ME) end) log("Pot: ambil " .. tostring(planted:GetAttribute("Fruit")) .. " XP " .. string.format("%.3g", xp) .. " mutasi " .. tostring(planted:GetAttribute("Mutation"))) firePrompt(prompt) waitUntil(function() return tostring(LP:GetAttribute("GardenFruit") or "") == "" end, 5) end elseif cur == "" then local pick, best for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do if holder then for _, t in ipairs(holder:GetChildren()) do if t:IsA("Tool") and t:GetAttribute("Fruit") == GARDEN_FRUIT then local xp = tonumber(t:GetAttribute("XP")) or 0 if xp < GARDEN_MIN_XP and (not best or xp > best) then pick, best = t, xp end end end end end if not pick then return end local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid") if not hum then return end hum:EquipTool(pick) task.wait(0.4) firePrompt(prompt) if waitUntil(function() return tostring(LP:GetAttribute("GardenFruit") or "") ~= "" end, 5) then log("Pot: tanam " .. pick.Name) pcall(call, "PUT", "/garden/" .. ME, { fruit = pick.Name, at = os.time(), xp0 = best }) end pcall(function() hum:UnequipTools() end) end end) end end end if C.Role == "main" or C.Role == "master" then task.spawn(gardenLoop) end
     local gardenFail = {} local function gardenUpgradeOnce() local plots = workspace:FindFirstChild("Plots") local plot = plots and plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId"))) local garden = plot and plot:FindFirstChild("Base") and plot.Base:FindFirstChild("Garden") local eg = RS:FindFirstChild("EggGame") local R = eg and eg:FindFirstChild("Remotes") and eg.Remotes:FindFirstChild("Garden") if not garden or not R then return end for _, kind in ipairs({ "Speed", "Luck" }) do local sign = garden:FindFirstChild("Sign" .. kind) if sign and sign:GetAttribute("Locked") ~= true then local price = tonumber(sign:GetAttribute("Price")) or -1 local lvl = tonumber(sign:GetAttribute("Level")) or 0 local unlock = sign:GetAttribute("Unlock") == true local key = kind .. lvl .. tostring(unlock) local pts = getPoints() or 0 if price >= 0 and pts >= price and os.time() >= (gardenFail[key] or 0) then goTo(posOf(sign), 20, 8) local tries = unlock and { 1 } or { lvl + 1 } for _, target in ipairs(tries) do pcall(function() if unlock then R:InvokeServer("HoldBegin", "Unlock", 1) else R:InvokeServer("HoldBegin", kind, target) end end) task.wait(1.1) pcall(function() if unlock then R:InvokeServer("Unlock", kind, 1) else R:InvokeServer("Upgrade", kind, target) end end) task.wait(1.5) if (tonumber(sign:GetAttribute("Level")) or 0) ~= lvl or (sign:GetAttribute("Unlock") == true) ~= unlock then log("Garden: " .. (unlock and "buka " or "upgrade ") .. kind .. " ke Lv " .. tostring(sign:GetAttribute("Level")) .. ", bayar " .. price .. " points") return end end gardenFail[key] = os.time() + 600 log("Garden: " .. kind .. " gagal di-upgrade, coba lagi 10 menit") return end end end end local function gardenUpgradeLoop() if C.Garden == false or C.GardenUpgrade == false then return end while alive() do task.wait(7) if tState == nil and os.time() - lastTradeAt > 20 then pcall(gardenUpgradeOnce) end end end if C.Role == "main" or C.Role == "master" then task.spawn(gardenUpgradeLoop) end
-    -- PEREKAM NOTIFIKASI: cari format pengumuman mutasi langka (Glitched dll) dari game
+    -- DETEKTOR GLITCHED dari pengumuman game (remote Announce): "A Glitched <buah> appeared in Zone N (Nama)!"
     task.spawn(function()
-        local seen, sent = {}, 0
-        local KEY = "glitch|mutation|rare|appear|spawn|server|announce|tree|shiny|rainbow|void|astral|divine"
-        local function hit(s) s = s:lower() for w in KEY:gmatch("[^|]+") do if s:find(w, 1, true) then return true end end return false end
-        local function flat(v, depth, out)
-            depth = depth or 0 out = out or {}
-            if depth > 3 or #out > 12 then return out end
-            if type(v) == "string" then if #v > 3 and #v < 400 then table.insert(out, v) end
-            elseif type(v) == "table" then for k, x in pairs(v) do if type(k) == "string" and type(x) ~= "table" then table.insert(out, k .. "=" .. tostring(x):sub(1, 80)) else flat(x, depth + 1, out) end end
-            elseif typeof(v) == "Instance" then table.insert(out, "<" .. v.Name .. ">") end
-            return out
-        end
-        local function record(src, text)
-            if sent >= 150 then return end
-            local norm = src .. "|" .. text:gsub("%d+[%.%d]*", "#"):sub(1, 80)
-            if seen[norm] then return end
-            seen[norm] = true
-            sent = sent + 1
-            pcall(call, "POST", "/notifylog", { by = ME, role = tostring(C.Role), src = src, text = text:sub(1, 500), job = game.JobId, t = os.time() })
-            if text:find("Glitched", 1, true) then log("NOTIF GLITCHED? " .. src .. ": " .. text:sub(1, 150)) end
-        end
-        for _, r in ipairs(RS:GetDescendants()) do
-            if r:IsA("RemoteEvent") or r:IsA("UnreliableRemoteEvent") then
-                pcall(function()
-                    r.OnClientEvent:Connect(function(...)
-                        local parts = flat({ ... })
-                        local text = table.concat(parts, " | ")
-                        if #parts > 0 and (hit(text) or r.Name:lower():find("notif") or r.Name:lower():find("announ")) then record("remote:" .. r.Name, text) end
-                    end)
-                end)
-            end
-        end
-        local pg = LP:WaitForChild("PlayerGui", 30)
-        if pg then
-            local function watch(d)
-                if d:IsA("TextLabel") then
-                    local function chk() local s = tostring(d.Text or "") if #s > 8 and s:find(" ") and hit(s) and (s:lower():find("glitch") or s:lower():find("appear") or s:lower():find("spawn") or s:lower():find("server") or s:lower():find("rare")) then record("gui:" .. d:GetFullName():gsub("^Players%.[^%.]+%.PlayerGui%.", ""):sub(1, 80), s) end end
-                    chk()
-                    d:GetPropertyChangedSignal("Text"):Connect(chk)
+        local ann = remote("Announce")
+        if ann then
+            ann.OnClientEvent:Connect(function(...)
+                for _, v in ipairs({ ... }) do
+                    if type(v) == "string" then
+                        local plain = v:gsub("<[^>]+>", "")
+                        if plain:find("Glitched", 1, true) and plain:find("appeared in Zone", 1, true) then
+                            local fruit, zone, zname = plain:match("Glitched%s+(.-)%s+appeared in Zone%s+(%d+)%s*%((.-)%)")
+                            log("PENGUMUMAN GLITCHED: " .. plain)
+                            pcall(call, "PUT", "/gtree/" .. game.JobId, { jobId = game.JobId, placeId = game.PlaceId, players = #Players:GetPlayers(),
+                                kind = "pohon", fruit = "Glitched " .. tostring(fruit), zone = tonumber(zone), zname = zname, by = ME, t = os.time(), src = "announce" })
+                            pcall(call, "POST", "/glitchann", { text = plain, by = ME, job = game.JobId, t = os.time() })
+                        end
+                    end
                 end
-            end
-            pg.DescendantAdded:Connect(watch)
+            end)
         end
-        -- sekali per akun: potongan kode teks game yang menyebut mutasi/pengumuman
-        if decompile then
-            local mod = RS:FindFirstChild("Shared") and RS.Shared:FindFirstChild("Strings")
-            local okD, src = pcall(decompile, mod)
-            if okD and type(src) == "string" then
-                local lines = {}
-                for line in src:gmatch("[^\n]+") do if hit(line) and #lines < 120 then table.insert(lines, line:sub(1, 200)) end end
-                pcall(call, "PUT", "/notifycode/" .. ME, { n = #src, lines = table.concat(lines, "\n"), t = os.time() })
+        -- catat posisi tiap zona (untuk master yang mengejar pohon di zona yang belum termuat)
+        task.wait(20)
+        local okZ, known = call("GET", "/zonepos")
+        known = (okZ and type(known) == "table") and known or {}
+        local zones = workspace:FindFirstChild("Lobby") and workspace.Lobby:FindFirstChild("TreeZones")
+        for _, z in ipairs(zones and zones:GetChildren() or {}) do
+            local n = tonumber(z.Name:match("%d+"))
+            if n and not known[tostring(n)] and not known[n] then
+                for _, d in ipairs(z:GetDescendants()) do
+                    if d:IsA("BasePart") then
+                        pcall(call, "PUT", "/zonepos/" .. n, { x = d.Position.X, y = d.Position.Y, z = d.Position.Z, name = z.Name })
+                        break
+                    end
+                end
             end
         end
     end)
