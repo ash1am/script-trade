@@ -1417,6 +1417,148 @@ end
 ---------------------------------------------------------------- akun master
 -- Master hanya mengambil points dari akun utama yang sudah melewati batas (MasterMin),
 -- tidak pernah menerima dari pengirim atau pengumpul.
+-- GLITCHED: akun AFK melapor ke /gtree/<jobId>; master langsung pindah ke server itu, tebang, bawa pulang
+local GT_FILE = "egghub_gtree.json"
+local gtTried = readJson(GT_FILE) or {}
+local function isGlitchedInst(x)
+    return x.Name:find("Glitched", 1, true) ~= nil or tostring(x:GetAttribute("Mutation") or ""):find("Glitched", 1, true) ~= nil
+end
+local function myGlitchCount()
+    local n = 0
+    for _, box in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
+        if box then
+            for _, t in ipairs(box:GetChildren()) do
+                if t:IsA("Tool") and isGlitchedInst(t) then n = n + 1 end
+            end
+        end
+    end
+    return n
+end
+local function glitchTreeNear(pos)
+    local zones = workspace:FindFirstChild("Lobby") and workspace.Lobby:FindFirstChild("TreeZones")
+    if not zones then return nil end
+    local best, bd
+    for _, z in ipairs(zones:GetChildren()) do
+        local trees = z:FindFirstChild("Trees")
+        for _, t in ipairs(trees and trees:GetChildren() or {}) do
+            if isGlitchedInst(t) and t:GetAttribute("State") ~= "Felled" and (tonumber(t:GetAttribute("Health")) or 1) > 0 then
+                local p = posOf(t)
+                local d = p and (p - pos).Magnitude
+                if d and d < 150 and (not bd or d < bd) then best, bd = t, d end
+            end
+        end
+    end
+    return best
+end
+local function glitchGroundNear(pos)
+    local gf = workspace:FindFirstChild("GroundFruits")
+    local best, bd
+    for _, f in ipairs(gf and gf:GetChildren() or {}) do
+        local own = f:GetAttribute("OnlyFor")
+        if isGlitchedInst(f) and (own == nil or tonumber(own) == LP.UserId) then
+            local pr = f:FindFirstChildWhichIsA("ProximityPrompt", true)
+            local p = posOf(f)
+            if pr and pr.Enabled and p then
+                local d = (p - pos).Magnitude
+                if d < 150 and (not bd or d < bd) then best, bd = pr, d end
+            end
+        end
+    end
+    return best
+end
+local function chaseGlitch(g)
+    local pos = Vector3.new(tonumber(g.x) or 0, tonumber(g.y) or 0, tonumber(g.z) or 0)
+    setPhase("master", "Master: kejar GLITCHED")
+    log("Kejar GLITCHED: " .. tostring(g.kind) .. " " .. tostring(g.fruit) .. " (dilaporkan " .. tostring(g.by) .. ")")
+    pcall(function() LP:RequestStreamAroundAsync(pos) end)
+    goTo(pos, 150, 12)
+    local n0 = myGlitchCount()
+    local tree = glitchTreeNear(pos)
+    local spot = pos
+    if tree then
+        spot = posOf(tree) or pos
+        local TreeChop = remote("TreeChop")
+        local tool = equipAxe()
+        goTo(spot, 30, 8)
+        log("Tebang pohon GLITCHED " .. tostring(tree:GetAttribute("Fruit")) .. " HP " .. tostring(tree:GetAttribute("Health")) .. ", alat " .. tostring(tool))
+        local h0 = tonumber(tree:GetAttribute("Health")) or 0
+        local t0 = tick()
+        while alive() and tree.Parent and tree:GetAttribute("State") ~= "Felled" and tick() - t0 < 300 do
+            if TreeChop then pcall(TreeChop.FireServer, TreeChop, tree) end
+            task.wait(0.4 + math.random() * 0.15)
+            local el = tick() - t0
+            if el > 15 then
+                local h = tonumber(tree:GetAttribute("Health")) or 0
+                local rate = (h0 - h) / el
+                if rate <= 0 or h / rate > 300 then
+                    log("Pohon GLITCHED terlalu kuat untuk master (HP " .. tostring(h) .. "), lewati")
+                    return false
+                end
+            end
+        end
+        task.wait(1.5)
+    end
+    -- buah dipegang sampai plot sendiri, jadi ambil lalu langsung pulang
+    local got = false
+    for _ = 1, 4 do
+        local pr = glitchGroundNear(spot)
+        if not pr then break end
+        firePrompt(pr)
+        task.wait(0.6)
+        local plots = workspace:FindFirstChild("Plots")
+        local pl = plots and plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId")))
+        local home = pl and posOf(pl)
+        if home then goTo(home, 120, 8) end
+        if waitUntil(function() return myGlitchCount() > n0 end, 6) then got = true break end
+    end
+    if got then log("DAPAT buah GLITCHED! (di tas " .. myGlitchCount() .. ")")
+    else log("Buah GLITCHED tidak berhasil diambil") end
+    return got
+end
+local function glitchCheck()
+    local ok, list = call("GET", "/gtree")
+    if not ok or type(list) ~= "table" then return false end
+    local now = os.time()
+    local here, best
+    for k, g in pairs(list) do
+        if type(g) == "table" and g.jobId then
+            local age = now - (tonumber(g.t) or 0)
+            if age > 900 then
+                pcall(call, "DELETE", "/gtree/" .. k)
+            elseif age < 60 then
+                if g.jobId == game.JobId then
+                    here = g
+                elseif g.kind == "pohon" and (tonumber(g.players) or 0) < 8 and now > (tonumber(gtTried[g.jobId]) or 0)
+                    and (not best or (tonumber(g.t) or 0) > (tonumber(best.t) or 0)) then
+                    best = g
+                end
+            end
+        end
+    end
+    if here then
+        local ck = here.jobId .. "_c"
+        if now > (tonumber(gtTried[ck]) or 0) then
+            local okc, got = pcall(chaseGlitch, here)
+            if not okc then log("Kejar glitched error: " .. tostring(got)) end
+            if not (okc and got) then gtTried[ck] = os.time() + 120 writeJson(GT_FILE, gtTried) end
+            return true
+        end
+        return false
+    end
+    if best then
+        gtTried[best.jobId] = now + 600
+        writeJson(GT_FILE, gtTried)
+        log("GLITCHED di server " .. tostring(best.jobId):sub(1, 8) .. " (" .. tostring(best.fruit) .. ", HP " .. tostring(best.hp) .. "), master langsung pindah")
+        setPhase("master", "Master: pindah ke server GLITCHED")
+        lastTeleportError = nil
+        pcall(function() TeleportService:TeleportToPlaceInstance(best.placeId or game.PlaceId, best.jobId, LP) end)
+        waitUntil(function() return lastTeleportError ~= nil end, 25)
+        if lastTeleportError then log("Gagal pindah ke server GLITCHED: " .. tostring(lastTeleportError)) end
+        return true
+    end
+    return false
+end
+
 local function masterFlow()
     -- Master diam di satu server; akun utama yang datang ke sini untuk kirim points/barang.
     local MIN = tonumber(C.MasterMin) or 5000
@@ -1455,6 +1597,7 @@ local function masterFlow()
         end
     end
     while alive() and fbOn do
+        do local okG, did = pcall(glitchCheck) if okG and did then task.wait(1) end end
         if os.time() - lastPrune > 300 then
             lastPrune = os.time()
             pcall(prune)
