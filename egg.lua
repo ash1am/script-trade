@@ -874,6 +874,27 @@ end
 local noPetsUntil = 0
 local rejectedItems = setmetatable({}, { __mode = "k" }) -- Tool yang ditolak game, tidak dicoba lagi
 -- semua barang yang bisa dikirim: { kind, value(s), tool }
+-- MODE BUAH SAJA (default): akun utama tidak kirim points/pet/telur/cokelat ke master,
+-- dan baru datang ke master kalau punya buah minimal Nebula (Nebula/Divine/Glitched) atau Quantum Berry >= 100 Ud.
+-- Nyalakan kirim points lagi dengan SendPoints = true di config.
+local FRUIT_ONLY = C.SendPoints ~= true
+local PREMIUM_MUTS = { "Nebula", "Divine", "Glitched" }
+local function isPremiumFruit(t)
+    local s = t.Name .. " " .. tostring(t:GetAttribute("Mutation") or "")
+    for _, m in ipairs(PREMIUM_MUTS) do if s:find(m, 1, true) then return true end end
+    return t:GetAttribute("Fruit") == (C.GardenFruit or "Quantum Berry") and (tonumber(t:GetAttribute("XP")) or 0) >= (tonumber(C.GardenMinXP) or 1e38)
+end
+local function hasPremiumFruit()
+    if os.time() < fruitFullUntil then return false end
+    for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
+        if holder then
+            for _, t in ipairs(holder:GetChildren()) do
+                if t:IsA("Tool") and t:GetAttribute("Fruit") ~= nil and not rejectedItems[t] and isPremiumFruit(t) then return true end
+            end
+        end
+    end
+    return false
+end
 local function myItems() local keptSpare = 0 local STOCK = tonumber(C.GardenStock) or 10 -- stok Quantum Berry (< 100 Ud) untuk inkubator, tidak dikirim
     local list = {}
     for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
@@ -881,7 +902,8 @@ local function myItems() local keptSpare = 0 local STOCK = tonumber(C.GardenStoc
             for _, t in ipairs(holder:GetChildren()) do
                 if t:IsA("Tool") and not rejectedItems[t] then
                     local pid, eid = t:GetAttribute("PetId"), t:GetAttribute("EggId")
-                    if pid ~= nil then table.insert(list, { "pet", tostring(pid), t })
+                    if FRUIT_ONLY and t:GetAttribute("Fruit") == nil then -- mode buah saja: pet/telur tidak dikirim
+                    elseif pid ~= nil then table.insert(list, { "pet", tostring(pid), t })
                     elseif t:GetAttribute("Fruit") ~= nil and os.time() >= fruitFullUntil then if keptSpare < STOCK and t:GetAttribute("Fruit") == (C.GardenFruit or "Quantum Berry") and (tonumber(t:GetAttribute("XP")) or 0) < (tonumber(C.GardenMinXP) or 1e38) then keptSpare = keptSpare + 1 else table.insert(list, { "fruit", t, t }) end
                     elseif eid ~= nil then table.insert(list, { "egg", tostring(eid), t }) end
                 end
@@ -947,7 +969,7 @@ local function sendPoints(target, withPets, itemsOnly, skipItems)
     if not waitUntil(function() return tState ~= nil and tState.partner == target.UserId end, 30) then
         return false, "request tidak diterima"
     end
-    local choc = withPets and math.floor(tonumber(LP:GetAttribute("Chocolate")) or 0) or 0 local offer = { pets = {}, chocolate = choc, fruits = {}, points = amount, eggs = {} }
+    local choc = (withPets and not FRUIT_ONLY) and math.floor(tonumber(LP:GetAttribute("Chocolate")) or 0) or 0 local offer = { pets = {}, chocolate = choc, fruits = {}, points = amount, eggs = {} }
     local pets, fruits, eggs = {}, {}, {}
     if #items > 0 then
         -- game: maksimal 8 barang (pet + buah + telur) per trade
@@ -1306,10 +1328,11 @@ local function hopLoop()
             -- kirim ke master hanya kalau points di atas batas; sisa barang (lebih dari 8) dihabiskan
             -- di kunjungan yang sama
             if not mp or petCount == 0 then masterSession = false end
-            if mp and (pts >= minM or (masterSession and petCount > 0)) and tState == nil then
+            local wantM = FRUIT_ONLY and (not mFull and hasPremiumFruit()) or (not FRUIT_ONLY and pts >= minM)
+            if mp and (wantM or (masterSession and petCount > 0)) and tState == nil then
                 masterSession = true
                 holdForMaster = true
-                local itemsOnly = pts < minM
+                local itemsOnly = FRUIT_ONLY or pts < minM
                 setPhase("main", "Akun utama: kirim ke master " .. mp.Name)
                 log("Master " .. mp.Name .. " di server ini, kirim " .. (itemsOnly and 0 or pts) .. " points + " .. petCount .. " pet/buah/telur")
                 local okM, res, sentPets = sendPoints(mp, true, itemsOnly, mFull or os.time() < noPetsUntil)
@@ -1324,7 +1347,7 @@ local function hopLoop()
                     log("Kirim ke master gagal: " .. tostring(res))
                     task.wait(3)
                 end
-            elseif not mp and pts >= minM and ms.jobId == game.JobId and fbKey(tostring(ms.target)) == ME then
+            elseif not mp and wantM and ms.jobId == game.JobId and fbKey(tostring(ms.target)) == ME then
                 holdForMaster = true
                 setPhase("main", "Akun utama: menunggu master datang")
                 task.wait(3)
@@ -1369,7 +1392,8 @@ local function hopLoop()
                 and os.time() >= (masterTripUntil or 0) then
                 local pts = getPoints() or 0
                 -- barang ikut terbawa saat points sudah di atas batas; tidak ke master hanya untuk barang
-                if pts >= (tonumber(mi.min) or 5000) then goMaster = true end
+                if FRUIT_ONLY then if mi.full ~= true and hasPremiumFruit() then goMaster = true end
+                elseif pts >= (tonumber(mi.min) or 5000) then goMaster = true end
             end
             if goMaster then
                 masterTripUntil = os.time() + 120 -- kalau gagal masuk, jangan coba lagi selama 2 menit
