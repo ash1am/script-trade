@@ -884,16 +884,25 @@ local function isPremiumFruit(t)
     for _, m in ipairs(PREMIUM_MUTS) do if s:find(m, 1, true) then return true end end
     return t:GetAttribute("Fruit") == (C.GardenFruit or "Quantum Berry") and (tonumber(t:GetAttribute("XP")) or 0) >= (tonumber(C.GardenMinXP) or 1e38)
 end
+local BAG_FULL = tonumber(C.BagFull) or 180 -- tas buah akun main maks 200: mulai setor ke master dari angka ini
 local function hasPremiumFruit()
     if os.time() < fruitFullUntil then return false end
+    local total, sendable = 0, 0
     for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
         if holder then
             for _, t in ipairs(holder:GetChildren()) do
-                if t:IsA("Tool") and t:GetAttribute("Fruit") ~= nil and not rejectedItems[t] and isPremiumFruit(t) then return true end
+                if t:IsA("Tool") and t:GetAttribute("Fruit") ~= nil then
+                    total = total + 1
+                    if not rejectedItems[t] then
+                        if isPremiumFruit(t) then return true end
+                        if t:GetAttribute("Fruit") ~= (C.GardenFruit or "Quantum Berry") then sendable = sendable + 1 end
+                    end
+                end
             end
         end
     end
-    return false
+    -- tas hampir penuh: setor buah selain Quantum Berry ke master supaya ada ruang lagi
+    return total >= BAG_FULL and sendable > 0
 end
 local function myItems() local keptSpare = 0 -- Quantum Berry < 100 Ud tidak pernah dikirim (stok inkubator); yang >= 100 Ud dikirim ke master
     local list = {}
