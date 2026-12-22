@@ -895,7 +895,7 @@ local function hasPremiumFruit()
     end
     return false
 end
-local function myItems() local keptSpare = 0 local STOCK = tonumber(C.GardenStock) or 10 -- stok Quantum Berry (< 100 Ud) untuk inkubator, tidak dikirim
+local function myItems() local keptSpare = 0 -- Quantum Berry < 100 Ud tidak pernah dikirim (stok inkubator); yang >= 100 Ud dikirim ke master
     local list = {}
     for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
         if holder then
@@ -904,7 +904,7 @@ local function myItems() local keptSpare = 0 local STOCK = tonumber(C.GardenStoc
                     local pid, eid = t:GetAttribute("PetId"), t:GetAttribute("EggId")
                     if FRUIT_ONLY and t:GetAttribute("Fruit") == nil then -- mode buah saja: pet/telur tidak dikirim
                     elseif pid ~= nil then table.insert(list, { "pet", tostring(pid), t })
-                    elseif t:GetAttribute("Fruit") ~= nil and os.time() >= fruitFullUntil then if keptSpare < STOCK and t:GetAttribute("Fruit") == (C.GardenFruit or "Quantum Berry") and (tonumber(t:GetAttribute("XP")) or 0) < (tonumber(C.GardenMinXP) or 1e38) then keptSpare = keptSpare + 1 else table.insert(list, { "fruit", t, t }) end
+                    elseif t:GetAttribute("Fruit") ~= nil and os.time() >= fruitFullUntil then if t:GetAttribute("Fruit") == (C.GardenFruit or "Quantum Berry") and (tonumber(t:GetAttribute("XP")) or 0) < (tonumber(C.GardenMinXP) or 1e38) then keptSpare = keptSpare + 1 else table.insert(list, { "fruit", t, t }) end
                     elseif eid ~= nil then table.insert(list, { "egg", tostring(eid), t }) end
                 end
             end
