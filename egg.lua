@@ -876,8 +876,11 @@ local rejectedItems = setmetatable({}, { __mode = "k" }) -- Tool yang ditolak ga
 -- semua barang yang bisa dikirim: { kind, value(s), tool }
 -- MODE BUAH SAJA (default): akun utama tidak kirim points/pet/telur/cokelat ke master,
 -- dan baru datang ke master kalau punya buah minimal Nebula (Nebula/Divine/Glitched) atau Quantum Berry >= 100 Ud.
--- Nyalakan kirim points lagi dengan SendPoints = true di config.
-local FRUIT_ONLY = C.SendPoints ~= true
+-- Barang ke master: hanya buah (pet/telur/cokelat tidak). Points dikirim lagi (23 Des), tiap akun utama
+-- menyisakan MainKeep points (default 50.000). Matikan kirim points dengan SendPoints = false.
+local FRUIT_ONLY = C.SendPets ~= true
+local SEND_PTS = C.SendPoints ~= false
+local MAIN_KEEP = tonumber(C.MainKeep) or 50000
 local PREMIUM_MUTS = { "Nebula", "Divine", "Glitched" }
 local function isPremiumFruit(t)
     local s = t.Name .. " " .. tostring(t:GetAttribute("Mutation") or "")
@@ -938,7 +941,9 @@ local function sendPoints(target, withPets, itemsOnly, skipItems)
             log("Saldo points tidak terbaca, isi Points dengan angka")
             return false, "saldo tidak terbaca"
         end
-        amount = math.floor(bal - (tonumber(C.KeepPoints) or 0))
+        local keep = tonumber(C.KeepPoints) or 0
+        if C.Role == "main" then keep = math.max(keep, MAIN_KEEP) end
+        amount = math.floor(bal - keep)
     else
         amount = math.floor(tonumber(C.Points) or 0)
     end
@@ -1337,13 +1342,13 @@ local function hopLoop()
             -- kirim ke master hanya kalau points di atas batas; sisa barang (lebih dari 8) dihabiskan
             -- di kunjungan yang sama
             if not mp or petCount == 0 then masterSession = false end
-            local wantM = FRUIT_ONLY and (not mFull and hasPremiumFruit()) or (not FRUIT_ONLY and pts >= minM)
+            local wantM = (not mFull and hasPremiumFruit()) or (SEND_PTS and pts - MAIN_KEEP >= minM)
             if mp and (wantM or (masterSession and petCount > 0)) and tState == nil then
                 masterSession = true
                 holdForMaster = true
-                local itemsOnly = FRUIT_ONLY or pts < minM
+                local itemsOnly = not SEND_PTS or pts - MAIN_KEEP < minM
                 setPhase("main", "Akun utama: kirim ke master " .. mp.Name)
-                log("Master " .. mp.Name .. " di server ini, kirim " .. (itemsOnly and 0 or pts) .. " points + " .. petCount .. " pet/buah/telur")
+                log("Master " .. mp.Name .. " di server ini, kirim " .. (itemsOnly and 0 or math.max(0, pts - MAIN_KEEP)) .. " points + " .. petCount .. " pet/buah/telur")
                 local okM, res, sentPets = sendPoints(mp, true, itemsOnly, mFull or os.time() < noPetsUntil)
                 if not okM or ((sentPets or 0) == 0 and petCount > 0) then
                     -- pet tidak bisa dikirim: jangan coba lagi selama 10 menit (hindari spam trade)
@@ -1401,8 +1406,8 @@ local function hopLoop()
                 and os.time() >= (masterTripUntil or 0) then
                 local pts = getPoints() or 0
                 -- barang ikut terbawa saat points sudah di atas batas; tidak ke master hanya untuk barang
-                if FRUIT_ONLY then if mi.full ~= true and hasPremiumFruit() then goMaster = true end
-                elseif pts >= (tonumber(mi.min) or 5000) then goMaster = true end
+                if mi.full ~= true and hasPremiumFruit() then goMaster = true
+                elseif SEND_PTS and pts - MAIN_KEEP >= (tonumber(mi.min) or 5000) then goMaster = true end
             end
             if goMaster then
                 masterTripUntil = os.time() + 120 -- kalau gagal masuk, jangan coba lagi selama 2 menit
