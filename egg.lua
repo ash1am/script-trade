@@ -12,6 +12,7 @@ local SG = game:GetService("StarterGui")
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
 local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil = 0, 0, 0
+local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -457,7 +458,7 @@ if fbOn then
                     local items = 0
                     if myItemCount then pcall(function() items = myItemCount() end) end
                     call("PUT", "/mains/" .. ME, { jobId = game.JobId, placeId = game.PlaceId, points = getPoints(),
-                        items = items, players = #Players:GetPlayers(), updated = os.time() })
+                        items = items, players = #Players:GetPlayers(), wait = mainWaitSince ~= nil, waitSince = mainWaitSince, updated = os.time() })
                 end)
             end
             if C.Role == "main" or C.Role == "master" then pcall(pushInventory) end
@@ -1322,6 +1323,37 @@ end
 local masterInfo local function pickMaster() local ok, list = call("GET", "/masters") local fresh = {} if ok and type(list) == "table" then for _, v in pairs(list) do if type(v) == "table" and v.by and os.time() - (tonumber(v.t) or 0) < 90 then table.insert(fresh, v) end end end if #fresh == 0 then return call("GET", "/master") end table.sort(fresh, function(a, b) return tostring(a.by) < tostring(b.by) end) for _, v in ipairs(fresh) do if findPlayer(v.by) then return true, v end end local open = {} for _, v in ipairs(fresh) do if (tonumber(v.players) or 0) < 8 and v.full ~= true then table.insert(open, v) end end if #open == 0 then open = fresh end local h = 0 for i = 1, #ME do h = (h * 31 + string.byte(ME, i)) % 1000003 end return true, open[h % #open + 1] end
 local masterTripUntil = 0
 local masterSession = false
+-- Cari tempat menunggu master: server yang sudah ada akun utama lain menunggu, atau server sepi (<= 3 pemain)
+local function findWaitServer(visited)
+    local ok, list = call("GET", "/mains")
+    if ok and type(list) == "table" then
+        local best
+        for name, mm in pairs(list) do
+            if type(mm) == "table" and name ~= ME and mm.wait == true and mm.jobId and mm.jobId ~= game.JobId
+                and os.time() - (tonumber(mm.updated) or 0) < 60 and (tonumber(mm.players) or 8) <= 6 then
+                if not best or (tonumber(mm.players) or 8) < best.players then
+                    best = { id = mm.jobId, placeId = mm.placeId, players = tonumber(mm.players) or 8, why = "ikut " .. name }
+                end
+            end
+        end
+        if best then return best end
+    end
+    local okH, body = pcall(function()
+        return game:HttpGet("https://games.roblox.com/v1/games/" .. tostring(game.PlaceId) .. "/servers/Public?sortOrder=Asc&limit=100")
+    end)
+    if not okH or type(body) ~= "string" then return nil end
+    local okJ, data = pcall(function() return HttpService:JSONDecode(body) end)
+    if not okJ or type(data) ~= "table" or type(data.data) ~= "table" then return nil end
+    local best
+    for _, sv in ipairs(data.data) do
+        local pl, mx = tonumber(sv.playing) or 99, tonumber(sv.maxPlayers) or 8
+        local last = visited[sv.id]
+        if sv.id ~= game.JobId and pl >= 1 and pl <= 3 and pl < mx and (not last or os.time() - last > 300) then
+            if not best or pl < best.players then best = { id = sv.id, placeId = game.PlaceId, players = pl, why = "server sepi" } end
+        end
+    end
+    return best
+end
 local function hopLoop()
     local visited = readJson(VISITED_FILE) or {}
     local arrived = os.time()
@@ -1372,7 +1404,7 @@ local function hopLoop()
         else
         if os.time() - lastClaimPut > 60 and not leaveNow then claim(game.JobId) end
         -- dua akun utama di satu server: yang namanya lebih besar (urutan huruf) pindah
-        if not leaveNow and tState == nil and os.time() - lastMainCheck > 20 then
+        if not leaveNow and mainWaitSince == nil and tState == nil and os.time() - lastMainCheck > 20 then
             lastMainCheck = os.time()
             local other = otherMainHere()
             if other and fbKey(other) < ME then
@@ -1399,24 +1431,48 @@ local function hopLoop()
             setPhase("main", "Akun utama: trade di server ini (" .. (mine and mine.n or 0) .. " siap)")
             task.wait(5)
         else
-            -- sudah selesai di server ini: kalau barang/points sudah cukup, datangi master dulu
+            -- sudah selesai di server ini: kalau ada setoran untuk master, tunggu master di server sepi
+            -- (master yang mendatangi akun utama; 24 Des 2026)
             local mi = masterInfo
+            local pts = getPoints() or 0
+            local minM = tonumber(mi and mi.min) or 10000
+            -- hanya menunggu kalau ada master yang online
+            local wantDeposit = mi ~= nil and (((mi.full ~= true) and hasPremiumFruit()) or (SEND_PTS and pts - MAIN_KEEP >= minM))
+            local WAIT_MAX = tonumber(C.MasterWaitSec) or 600
             local goMaster = false
-            if mi and mi.jobId and mi.jobId ~= game.JobId and (tonumber(mi.players) or 0) < 8
-                and os.time() >= (masterTripUntil or 0) then
-                local pts = getPoints() or 0
-                -- barang ikut terbawa saat points sudah di atas batas; tidak ke master hanya untuk barang
-                if mi.full ~= true and hasPremiumFruit() then goMaster = true
-                elseif SEND_PTS and pts - MAIN_KEEP >= (tonumber(mi.min) or 5000) then goMaster = true end
+            if not wantDeposit then
+                if mainWaitSince then log("Setoran ke master selesai, lanjut keliling") end
+                mainWaitSince = nil
+            elseif os.time() >= (masterTripUntil or 0) then
+                if mainWaitSince and os.time() - mainWaitSince > WAIT_MAX then
+                    log("Master tidak datang dalam " .. math.floor(WAIT_MAX / 60) .. " menit, lanjut keliling dulu")
+                    mainWaitSince = nil
+                    masterTripUntil = os.time() + 300
+                elseif #Players:GetPlayers() <= 4 or mainWaitSince then
+                    if not mainWaitSince then
+                        mainWaitSince = os.time()
+                        log("Menunggu master di server ini (" .. #Players:GetPlayers() .. " pemain, " .. pts .. " points, " .. myItemCount() .. " barang)")
+                    end
+                    goMaster = true
+                    setPhase("main", "Akun utama: menunggu master datang (server sepi)")
+                    task.wait(5)
+                else
+                    local sv = findWaitServer(visited)
+                    if sv then
+                        goMaster = true
+                        visited[sv.id] = os.time()
+                        writeJson(VISITED_FILE, visited)
+                        setPhase("main", "Akun utama: pindah ke server sepi untuk menunggu master")
+                        log("Pindah ke server " .. tostring(sv.id):sub(1, 8) .. " (" .. sv.why .. ", " .. sv.players .. " pemain) untuk menunggu master")
+                        lastTeleportError = nil
+                        pcall(function() TeleportService:TeleportToPlaceInstance(sv.placeId or game.PlaceId, sv.id, LP) end)
+                        waitUntil(function() return lastTeleportError ~= nil end, 20)
+                        if lastTeleportError then log("Pindah gagal, coba server lain") task.wait(3) end
+                    end
+                end
             end
             if goMaster then
-                masterTripUntil = os.time() + 120 -- kalau gagal masuk, jangan coba lagi selama 2 menit
-                setPhase("main", "Akun utama: datang ke master " .. tostring(mi.by))
-                log("Ke server master " .. tostring(mi.by) .. " (" .. (getPoints() or 0) .. " points, " .. myItemCount() .. " barang)")
-                lastTeleportError = nil
-                pcall(function() TeleportService:TeleportToPlaceInstance(mi.placeId or game.PlaceId, mi.jobId, LP) end)
-                waitUntil(function() return lastTeleportError ~= nil end, 20)
-                if lastTeleportError then log("Masuk server master gagal, lanjut keliling") end
+                arrived = os.time()
             else
             local cands = {}
             for jobId, sv in pairs(servers) do
@@ -1627,6 +1683,7 @@ local function masterFlow()
     log("Mode master: diam di server ini, akun utama datang kalau points di atas " .. MIN .. " (pet/buah/telur ikut)")
     if not fbOn then log("Firebase belum diisi (Remote), akun utama tidak bisa menemukan master") end
     local fullSince, lastPrune = nil, 0
+    local masterArrived, visitTried = os.time(), {}
     -- bersih-bersih Firebase: entri /ready dan /claims lama (akun mati/facelock, server lama) dihapus
     -- supaya akun utama tidak mengunduh ratusan KB tiap beberapa detik
     local function prune()
@@ -1671,7 +1728,7 @@ local function masterFlow()
         if players >= 8 and not busy then
             fullSince = fullSince or now
             setPhase("master", "Master: server penuh, akun utama tidak bisa masuk")
-            if now - fullSince > 45 then
+            if C.MasterFullHop == true and now - fullSince > 45 then
                 log("Server penuh terlalu lama, pindah ke server lain")
                 lastTeleportError = nil
                 pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
@@ -1682,6 +1739,44 @@ local function masterFlow()
             fullSince = nil
             setPhase("master", busy and "Master: menerima dari akun utama" or "Master: menunggu akun utama datang")
         end
+        -- master yang mendatangi akun utama yang menunggu di server sepi (24 Des 2026)
+        if not busy and C.MasterVisit ~= false and now - masterArrived > 20 then
+            local okW, mlist = call("GET", "/mains")
+            local waitingHere, targets = 0, {}
+            if okW and type(mlist) == "table" then
+                for name, mm in pairs(mlist) do
+                    if type(mm) == "table" and mm.wait == true and mm.jobId and now - (tonumber(mm.updated) or 0) < 60 then
+                        if mm.jobId == game.JobId then
+                            waitingHere = waitingHere + 1
+                        else
+                            local t = targets[mm.jobId] or { jobId = mm.jobId, placeId = mm.placeId, n = 0, players = tonumber(mm.players) or 0, names = {}, since = now }
+                            t.n = t.n + 1
+                            t.since = math.min(t.since, tonumber(mm.waitSince) or now)
+                            table.insert(t.names, name)
+                            targets[mm.jobId] = t
+                        end
+                    end
+                end
+            end
+            if waitingHere == 0 then
+                local best
+                for _, t in pairs(targets) do
+                    if t.players < 8 and now > (tonumber(visitTried[t.jobId]) or 0)
+                        and (not best or t.n > best.n or (t.n == best.n and t.since < best.since)) then
+                        best = t
+                    end
+                end
+                if best then
+                    visitTried[best.jobId] = now + 180
+                    setPhase("master", "Master: datangi akun utama " .. table.concat(best.names, ", "))
+                    log("Datangi " .. table.concat(best.names, ", ") .. " di server " .. tostring(best.jobId):sub(1, 8))
+                    lastTeleportError = nil
+                    pcall(function() TeleportService:TeleportToPlaceInstance(best.placeId or game.PlaceId, best.jobId, LP) end)
+                    waitUntil(function() return lastTeleportError ~= nil end, 25)
+                    if lastTeleportError then log("Gagal masuk ke server akun utama: " .. tostring(lastTeleportError)) end
+                end
+            end
+        end
         -- akun utama di server ini yang mau kirim: master yang mendekat (akun utama menunggu di tempat)
         local approached = false
         if tState == nil then
@@ -1689,7 +1784,7 @@ local function masterFlow()
             if ok2 and type(mains) == "table" then
                 for name, mm in pairs(mains) do
                     if type(mm) == "table" and mm.jobId == game.JobId and name ~= ME
-                        and ((tonumber(mm.points) or 0) >= MIN or (lastTradeAt > 0 and now - lastTradeAt < 60 and (tonumber(mm.items) or 0) > 0)) then
+                        and (mm.wait == true or (tonumber(mm.points) or 0) >= MIN or (lastTradeAt > 0 and now - lastTradeAt < 60 and (tonumber(mm.items) or 0) > 0)) then
                         local p = findPlayer(name)
                         local tr = p and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
                         local me = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
