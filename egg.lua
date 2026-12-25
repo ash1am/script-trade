@@ -1821,6 +1821,54 @@ local function mainFlow()
 end
 
 local GARDEN_MIN_XP = tonumber(C.GardenMinXP) or 1e38 local GARDEN_FRUIT = C.GardenFruit or "Quantum Berry" local gardenLoggedFor = nil local function gardenLoop() if C.Garden == false then return end local announced = false while alive() do task.wait(5) if LP:GetAttribute("GardenUnlocked") ~= true then if not announced then log("Garden belum terbuka di akun ini, fitur pot dilewati") announced = true end task.wait(55) elseif tState == nil and os.time() - lastTradeAt > 20 then pcall(function() local plots = workspace:FindFirstChild("Plots") local plot = plots and plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId"))) local garden = plot and plot:FindFirstChild("Base") and plot.Base:FindFirstChild("Garden") local prompt = garden and garden:FindFirstChild("GardenPrompt", true) if not prompt then return end local planted = garden:FindFirstChild("PlantedFruit") local cur = tostring(LP:GetAttribute("GardenFruit") or "") if cur ~= "" and planted then local xp = tonumber(planted:GetAttribute("XP")) or 0 local pf = tostring(planted:GetAttribute("Fruit") or "") local pname = pf ~= "" and pf or cur:match('"Fruit":"([^"]+)"') local pneed = gardenNeed(pname) local wrong = pname ~= nil and pneed == nil if not gardenSeenOnce then gardenSeenOnce = true pcall(function() local okG, g = call("GET", "/garden/" .. ME) if okG and g == nil then call("PUT", "/garden/" .. ME, { fruit = pf, at = os.time(), xp0 = xp, partial = true }) end end) end if (pneed and xp >= pneed) or wrong then if gardenLoggedFor ~= planted then gardenLoggedFor = planted pcall(function() local okG, g = call("GET", "/garden/" .. ME) local at = okG and type(g) == "table" and tonumber(g.at) or nil call("POST", "/gardenlog/" .. ME, { t = os.time(), sec = at and (os.time() - at) or -1, xp = xp, xp0 = okG and type(g) == "table" and g.xp0 or nil, partial = okG and type(g) == "table" and g.partial or nil, mut = tostring(planted:GetAttribute("Mutation") or ""), fruit = pf, wrong = wrong }) call("DELETE", "/garden/" .. ME) end) end log("Pot: ambil " .. tostring(planted:GetAttribute("Fruit")) .. " XP " .. string.format("%.3g", xp) .. " mutasi " .. tostring(planted:GetAttribute("Mutation"))) firePrompt(prompt) waitUntil(function() return tostring(LP:GetAttribute("GardenFruit") or "") == "" end, 5) end elseif cur == "" then local pick, best, bestRank for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do if holder then for _, t in ipairs(holder:GetChildren()) do local need = t:IsA("Tool") and gardenNeed(t:GetAttribute("Fruit")) if need then local xp = tonumber(t:GetAttribute("XP")) or 0 local rank = t:GetAttribute("Fruit") == GARDEN_MAIN and 1 or 0 if xp < need and (not best or rank > bestRank or (rank == bestRank and xp > best)) then pick, best, bestRank = t, xp, rank end end end end end if not pick then return end local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid") if not hum then return end hum:EquipTool(pick) task.wait(0.4) firePrompt(prompt) if waitUntil(function() return tostring(LP:GetAttribute("GardenFruit") or "") ~= "" end, 5) then gardenLoggedFor = nil log("Pot: tanam " .. pick.Name) pcall(call, "PUT", "/garden/" .. ME, { fruit = pick.Name, at = os.time(), xp0 = best }) end pcall(function() hum:UnequipTools() end) end end) end end end if C.Role == "main" or C.Role == "master" then task.spawn(gardenLoop) end
+-- HAPUS BUAH SAMPAH (akun main): tas tidak penuh. Dihapus satu per satu lewat menu tas game (tanpa dapat uang).
+-- Iron Pinecone mutasi Normal (Giant boleh), Quantum Berry < 100 Ud. Buah Nebula/Divine/Glitched/Candy Cane tidak pernah dihapus.
+-- Matikan dengan AutoDelete = false.
+local delFailed = setmetatable({}, { __mode = "k" })
+local DEL_KEEP = { "Nebula", "Divine", "Glitched", "Candy Cane" }
+local function isJunkFruit(t)
+    if not t:IsA("Tool") or t:GetAttribute("Fruit") == nil or delFailed[t] then return false end
+    local mut = tostring(t:GetAttribute("Mutation") or "Normal")
+    local s = t.Name .. " " .. mut
+    for _, m in ipairs(DEL_KEEP) do if s:find(m, 1, true) then return false end end
+    local f = t:GetAttribute("Fruit")
+    if f == "Iron Pinecone" then return mut == "" or mut == "Normal" end
+    if f == "Quantum Berry" then return (tonumber(t:GetAttribute("XP")) or 0) < (tonumber(C.QBMinXP) or 1e38) end
+    return false
+end
+local function deleteLoop()
+    if C.AutoDelete == false then return end
+    local seq, fails = 0, 0
+    while alive() do
+        task.wait(30)
+        if fails >= 5 then log("Hapus buah: 5x gagal berturut-turut, berhenti") return end
+        local inv = remote("Inventory")
+        if inv and tState == nil and os.time() - lastTradeAt > 20 then
+            local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+            if hum then pcall(function() hum:UnequipTools() end) end
+            local bp = LP:FindFirstChildOfClass("Backpack")
+            local done = 0
+            for _, t in ipairs(bp and bp:GetChildren() or {}) do
+                if done >= 20 or not alive() or tState ~= nil then break end
+                if isJunkFruit(t) then
+                    seq = seq + 1
+                    local nm = t.Name
+                    pcall(function() inv:FireServer("delete", seq, { pets = {}, fruits = { t }, eggs = {} }, true) end)
+                    local gone = waitUntil(function() return t.Parent == nil end, 4)
+                    if gone then
+                        done = done + 1 fails = 0
+                    else
+                        delFailed[t] = true fails = fails + 1
+                        log("Hapus buah gagal: " .. nm)
+                    end
+                    task.wait(1.5)
+                end
+            end
+            if done > 0 then log("Hapus buah: " .. done .. " buah sampah dihapus") end
+        end
+    end
+end
+if C.Role == "main" then task.spawn(deleteLoop) end
     local gardenFail = {} local function gardenUpgradeOnce() local plots = workspace:FindFirstChild("Plots") local plot = plots and plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId"))) local garden = plot and plot:FindFirstChild("Base") and plot.Base:FindFirstChild("Garden") local eg = RS:FindFirstChild("EggGame") local R = eg and eg:FindFirstChild("Remotes") and eg.Remotes:FindFirstChild("Garden") if not garden or not R then return end for _, kind in ipairs({ "Speed", "Luck" }) do local sign = garden:FindFirstChild("Sign" .. kind) if sign and sign:GetAttribute("Locked") ~= true then local price = tonumber(sign:GetAttribute("Price")) or -1 local lvl = tonumber(sign:GetAttribute("Level")) or 0 local unlock = sign:GetAttribute("Unlock") == true local key = kind .. lvl .. tostring(unlock) local pts = getPoints() or 0 if price >= 0 and pts >= price and os.time() >= (gardenFail[key] or 0) then goTo(posOf(sign), 20, 8) local tries = unlock and { 1 } or { lvl + 1 } for _, target in ipairs(tries) do pcall(function() if unlock then R:InvokeServer("HoldBegin", "Unlock", 1) else R:InvokeServer("HoldBegin", kind, target) end end) task.wait(1.1) pcall(function() if unlock then R:InvokeServer("Unlock", kind, 1) else R:InvokeServer("Upgrade", kind, target) end end) task.wait(1.5) if (tonumber(sign:GetAttribute("Level")) or 0) ~= lvl or (sign:GetAttribute("Unlock") == true) ~= unlock then log("Garden: " .. (unlock and "buka " or "upgrade ") .. kind .. " ke Lv " .. tostring(sign:GetAttribute("Level")) .. ", bayar " .. price .. " points") return end end gardenFail[key] = os.time() + 600 log("Garden: " .. kind .. " gagal di-upgrade, coba lagi 10 menit") return end end end end local function gardenUpgradeLoop() if C.Garden == false or C.GardenUpgrade == false then return end while alive() do task.wait(7) if tState == nil and os.time() - lastTradeAt > 20 then pcall(gardenUpgradeOnce) end end end if C.Role == "main" or C.Role == "master" then task.spawn(gardenUpgradeLoop) end
     -- DETEKTOR GLITCHED dari pengumuman game (remote Announce): "A Glitched <buah> appeared in Zone N (Nama)!"
     task.spawn(function()
