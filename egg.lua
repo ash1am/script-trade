@@ -13,6 +13,7 @@ local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
 local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil = 0, 0, 0
 local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
+local lastInboxN = -1 -- isi Market > My sales terakhir (dipakai master untuk prioritas)
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -457,8 +458,15 @@ if fbOn then
                 pcall(function()
                     local items = 0
                     if myItemCount then pcall(function() items = myItemCount() end) end
+                    local bag = 0
+                    for _, h in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
+                        if h then for _, t in ipairs(h:GetChildren()) do if t:IsA("Tool") and t:GetAttribute("Fruit") ~= nil then bag = bag + 1 end end end
+                    end
+                    -- prioritas didatangi master: tas buah penuh dan My sales penuh didahulukan
+                    local prio = (bag >= 195 and 2 or (bag >= 180 and 1 or 0)) + (lastInboxN >= 30 and 2 or (lastInboxN >= 20 and 1 or 0))
                     call("PUT", "/mains/" .. ME, { jobId = game.JobId, placeId = game.PlaceId, points = getPoints(),
-                        items = items, players = #Players:GetPlayers(), wait = mainWaitSince ~= nil, waitSince = mainWaitSince, updated = os.time() })
+                        items = items, players = #Players:GetPlayers(), wait = mainWaitSince ~= nil, waitSince = mainWaitSince, updated = os.time(),
+                        bag = bag, inbox = lastInboxN, prio = prio })
                 end)
             end
             if C.Role == "main" or C.Role == "master" then pcall(pushInventory) end
@@ -1759,8 +1767,9 @@ local function masterFlow()
                         if mm.jobId == game.JobId then
                             waitingHere = waitingHere + 1
                         else
-                            local t = targets[mm.jobId] or { jobId = mm.jobId, placeId = mm.placeId, n = 0, players = tonumber(mm.players) or 0, names = {}, since = now }
+                            local t = targets[mm.jobId] or { jobId = mm.jobId, placeId = mm.placeId, n = 0, prio = 0, players = tonumber(mm.players) or 0, names = {}, since = now }
                             t.n = t.n + 1
+                            t.prio = math.max(t.prio, tonumber(mm.prio) or 0)
                             t.since = math.min(t.since, tonumber(mm.waitSince) or now)
                             table.insert(t.names, name)
                             targets[mm.jobId] = t
@@ -1772,7 +1781,7 @@ local function masterFlow()
                 local best
                 for _, t in pairs(targets) do
                     if t.players < 8 and now > (tonumber(visitTried[t.jobId]) or 0)
-                        and (not best or t.n > best.n or (t.n == best.n and t.since < best.since)) then
+                        and (not best or t.prio > best.prio or (t.prio == best.prio and (t.n > best.n or (t.n == best.n and t.since < best.since)))) then
                         best = t
                     end
                 end
@@ -1945,10 +1954,13 @@ local function claimLoop()
                     end
                 end
                 local left = inbox()
+                lastInboxN = left and #left or before
                 log("Claim My sales: " .. before .. " -> " .. (left and #left or "?") .. (okMode and "" or " (belum ketemu cara claim)"))
                 pcall(function() call("PUT", "/claimlog/" .. ME, { t = os.time(), before = before, after = left and #left or -1, mode = found, tries = tries, sample = type(list[1]) == "table" and HttpService:JSONEncode(list[1]):sub(1, 300) or tostring(list[1]) }) end)
                 if not okMode then backoff = os.time() + 600 end
-            elseif not list then
+            elseif list then
+                lastInboxN = 0
+            else
                 backoff = os.time() + 120
             end
         end
