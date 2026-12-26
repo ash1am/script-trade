@@ -1872,6 +1872,84 @@ local function deleteLoop()
     end
 end
 if C.Role == "main" then task.spawn(deleteLoop) end
+-- CLAIM OTOMATIS (akun main & master): barang hasil beli di Market > My sales diambil ke tas.
+-- Kalau My sales penuh (30), market menolak semua pembelian dengan kode "CollectFirst".
+-- Nama perintah claim belum pasti: dicoba beberapa kemungkinan, yang berhasil disimpan dan dilaporkan ke /claimlog.
+local function claimLoop()
+    if C.AutoClaim == false then return end
+    local Market = remote("Market")
+    if not Market then return end
+    local function inv(...)
+        local args = { ... }
+        local ok, r = pcall(function() return Market:InvokeServer(table.unpack(args)) end)
+        if ok then return r end
+        return { ok = false, code = "Error", message = tostring(r) }
+    end
+    local function codeOf(r) return type(r) == "table" and tostring(r.code or r.message or (r.ok and "ok") or "") or tostring(r) end
+    local function inbox()
+        local r = inv("mine", true)
+        if type(r) == "table" and type(r.inbox) == "table" then
+            local list = {}
+            for _, e in pairs(r.inbox) do list[#list + 1] = e end
+            return list
+        end
+        return nil, codeOf(r)
+    end
+    local function entryId(e)
+        if type(e) ~= "table" then return e end
+        return e.Id or e.id or e.Key or e.key or e.Uid or e.uid
+    end
+    local found = C.ClaimMode -- { act = "...", perItem = true/false }
+    local backoff = 0
+    while alive() do
+        task.wait(45)
+        if os.time() >= backoff and tState == nil then
+            local list, err = inbox()
+            if list and #list > 0 then
+                local before = #list
+                local tries = {}
+                local function test(act, perItem)
+                    local r
+                    if perItem then r = inv(act, entryId(list[1])) else r = inv(act) end
+                    task.wait(1)
+                    local after = inbox()
+                    local n = after and #after or before
+                    tries[#tries + 1] = act .. (perItem and "(id)" or "") .. "=" .. codeOf(r) .. " " .. before .. "->" .. n
+                    return after ~= nil and n < before
+                end
+                local okMode = false
+                if type(found) == "table" and found.act then
+                    okMode = test(found.act, found.perItem)
+                end
+                if not okMode then
+                    found = nil
+                    local cands = { { "claimAll", false }, { "claim", false }, { "claim", true }, { "collectAll", false }, { "collect", true }, { "collect", false } }
+                    for _, c in ipairs(cands) do
+                        if test(c[1], c[2]) then found = { act = c[1], perItem = c[2] } C.ClaimMode = found writeJson(CFG_OWN, C) okMode = true break end
+                        if not alive() then return end
+                    end
+                end
+                if okMode and found.perItem then
+                    -- ambil sisanya satu per satu (maks 30 per putaran)
+                    for i = 1, 30 do
+                        local l = inbox()
+                        if not l or #l == 0 or tState ~= nil then break end
+                        local r = inv(found.act, entryId(l[1]))
+                        if codeOf(r):lower():find("full") then break end
+                        task.wait(0.7)
+                    end
+                end
+                local left = inbox()
+                log("Claim My sales: " .. before .. " -> " .. (left and #left or "?") .. (okMode and "" or " (belum ketemu cara claim)"))
+                pcall(function() call("PUT", "/claimlog/" .. ME, { t = os.time(), before = before, after = left and #left or -1, mode = found, tries = tries, sample = type(list[1]) == "table" and HttpService:JSONEncode(list[1]):sub(1, 300) or tostring(list[1]) }) end)
+                if not okMode then backoff = os.time() + 600 end
+            elseif not list then
+                backoff = os.time() + 120
+            end
+        end
+    end
+end
+if C.Role == "main" or C.Role == "master" then task.spawn(claimLoop) end
     local gardenFail = {} local function gardenUpgradeOnce() local plots = workspace:FindFirstChild("Plots") local plot = plots and plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId"))) local garden = plot and plot:FindFirstChild("Base") and plot.Base:FindFirstChild("Garden") local eg = RS:FindFirstChild("EggGame") local R = eg and eg:FindFirstChild("Remotes") and eg.Remotes:FindFirstChild("Garden") if not garden or not R then return end for _, kind in ipairs({ "Speed", "Luck" }) do local sign = garden:FindFirstChild("Sign" .. kind) if sign and sign:GetAttribute("Locked") ~= true then local price = tonumber(sign:GetAttribute("Price")) or -1 local lvl = tonumber(sign:GetAttribute("Level")) or 0 local unlock = sign:GetAttribute("Unlock") == true local key = kind .. lvl .. tostring(unlock) local pts = getPoints() or 0 if price >= 0 and pts >= price and os.time() >= (gardenFail[key] or 0) then goTo(posOf(sign), 20, 8) local tries = unlock and { 1 } or { lvl + 1 } for _, target in ipairs(tries) do pcall(function() if unlock then R:InvokeServer("HoldBegin", "Unlock", 1) else R:InvokeServer("HoldBegin", kind, target) end end) task.wait(1.1) pcall(function() if unlock then R:InvokeServer("Unlock", kind, 1) else R:InvokeServer("Upgrade", kind, target) end end) task.wait(1.5) if (tonumber(sign:GetAttribute("Level")) or 0) ~= lvl or (sign:GetAttribute("Unlock") == true) ~= unlock then log("Garden: " .. (unlock and "buka " or "upgrade ") .. kind .. " ke Lv " .. tostring(sign:GetAttribute("Level")) .. ", bayar " .. price .. " points") return end end gardenFail[key] = os.time() + 600 log("Garden: " .. kind .. " gagal di-upgrade, coba lagi 10 menit") return end end end end local function gardenUpgradeLoop() if C.Garden == false or C.GardenUpgrade == false then return end while alive() do task.wait(7) if tState == nil and os.time() - lastTradeAt > 20 then pcall(gardenUpgradeOnce) end end end if C.Role == "main" or C.Role == "master" then task.spawn(gardenUpgradeLoop) end
     -- DETEKTOR GLITCHED dari pengumuman game (remote Announce): "A Glitched <buah> appeared in Zone N (Nama)!"
     task.spawn(function()
