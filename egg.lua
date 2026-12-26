@@ -893,11 +893,11 @@ local FRUIT_ONLY = C.SendPets ~= true
 local SEND_PTS = C.SendPoints == true -- 26 Des: akun main hanya kirim buah; points dikirim lagi kalau SendPoints = true
 local MAIN_KEEP = tonumber(C.MainKeep) or 50000
 local PREMIUM_MUTS = { "Nebula", "Divine", "Glitched" }
--- buah kebun (inkubator): hanya Gravity Papaya, dipanen di 3 Dd (3e39). Quantum Berry tidak ditanam lagi;
+-- buah kebun (inkubator): hanya Gravity Papaya, dipanen di 5 Dd (5e39). Quantum Berry tidak ditanam lagi;
 -- Quantum Berry yang masih di pot langsung diambil (25 Des), yang >= 100 Ud tetap dikirim ke master.
 -- di bawah batas itu buah ini tidak pernah dikirim ke master (stok pot); yang sudah lewat batas dikirim.
 local GARDEN_MAIN = tostring(C.GardenBuy or "Gravity Papaya")
-local GARDEN_NEED = { [GARDEN_MAIN] = tonumber(C.GPMinXP) or 3e39 }
+local GARDEN_NEED = { [GARDEN_MAIN] = tonumber(C.GPMinXP) or 5e39 }
 local QB_RIPE = tonumber(C.QBMinXP) or 1e38
 local function gardenNeed(name) return GARDEN_NEED[tostring(name or "")] end
 local function isGardenStock(t) local need = gardenNeed(t:GetAttribute("Fruit")) return need ~= nil and (tonumber(t:GetAttribute("XP")) or 0) < need end
