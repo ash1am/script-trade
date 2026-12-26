@@ -14,6 +14,7 @@ local TeleportService = game:GetService("TeleportService")
 local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil = 0, 0, 0
 local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
 local lastInboxN = -1 -- isi Market > My sales terakhir (dipakai master untuk prioritas)
+local EGG_VER = "26des-1725" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -466,7 +467,7 @@ if fbOn then
                     local prio = (bag >= 195 and 2 or (bag >= 180 and 1 or 0)) + (lastInboxN >= 30 and 2 or (lastInboxN >= 20 and 1 or 0))
                     call("PUT", "/mains/" .. ME, { jobId = game.JobId, placeId = game.PlaceId, points = getPoints(),
                         items = items, players = #Players:GetPlayers(), wait = mainWaitSince ~= nil, waitSince = mainWaitSince, updated = os.time(),
-                        bag = bag, inbox = lastInboxN, prio = prio })
+                        bag = bag, inbox = lastInboxN, prio = prio, ver = EGG_VER })
                 end)
             end
             if C.Role == "main" or C.Role == "master" then pcall(pushInventory) end
@@ -1741,7 +1742,7 @@ local function masterFlow()
         local now = os.time()
         local players = #Players:GetPlayers()
         call("PUT", "/masters/" .. ME, { by = ME, target = "", jobId = game.JobId, placeId = game.PlaceId,
-            players = players, min = MIN, full = os.time() - fullSeenAt < 300, t = now })
+            players = players, min = MIN, full = os.time() - fullSeenAt < 300, t = now, ver = EGG_VER })
         local busy = tState ~= nil or now - lastTradeAt < 30
         if players >= 8 and not busy then
             fullSince = fullSince or now
