@@ -880,7 +880,7 @@ local rejectedItems = setmetatable({}, { __mode = "k" }) -- Tool yang ditolak ga
 -- Barang ke master: hanya buah (pet/telur/cokelat tidak). Points dikirim lagi (23 Des), tiap akun utama
 -- menyisakan MainKeep points (default 50.000). Matikan kirim points dengan SendPoints = false.
 local FRUIT_ONLY = C.SendPets ~= true
-local SEND_PTS = C.SendPoints ~= false
+local SEND_PTS = C.SendPoints == true -- 26 Des: akun main hanya kirim buah; points dikirim lagi kalau SendPoints = true
 local MAIN_KEEP = tonumber(C.MainKeep) or 50000
 local PREMIUM_MUTS = { "Nebula", "Divine", "Glitched" }
 -- buah kebun (inkubator): hanya Gravity Papaya, dipanen di 3 Dd (3e39). Quantum Berry tidak ditanam lagi;
