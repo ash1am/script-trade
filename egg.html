@@ -95,7 +95,7 @@ tr.det td{background:var(--card)}
   </div>
   <div id="list" style="padding-bottom:24px"><p class="muted">Akun muncul setelah script Egg Hub berjalan dengan Remote terisi.</p></div>
   <h2>Isi tas akun utama &amp; master</h2>
-  <div style="max-width:460px;padding-bottom:10px"><input id="invQ" type="search" autocomplete="off" placeholder="Cari buah, pet, atau telur (mis. Quantum Berry, Bloom)" aria-label="Cari isi tas akun utama dan master"></div>
+  <div style="max-width:460px;padding-bottom:10px"><input id="invQ" type="search" autocomplete="off" placeholder="Cari buah, pet, telur, atau isi My sales (mis. Gravity Papaya, Bloom)" aria-label="Cari isi tas akun utama dan master"></div>
   <p class="muted" id="invSum" style="margin:0 0 12px" aria-live="polite"></p>
   <div class="grid" id="inv"><p class="muted">Muncul setelah akun utama/master menjalankan Egg Hub versi terbaru.</p></div>
   <h2>Riwayat trade</h2>
@@ -273,7 +273,7 @@ async function load() {
 let INV = null;
 function renderInv(inv, now) {
   INV = { inv, now };
-  const KIND = [['pets', 'Pet di tas'], ['fruits', 'Buah'], ['eggs', 'Telur'], ['pen', 'Pet di kandang']];
+  const KIND = [['fruits', 'Buah di tas'], ['inbox', 'My sales (belum di-claim)'], ['pets', 'Pet di tas'], ['eggs', 'Telur'], ['pen', 'Pet di kandang']];
   const names = Object.keys(inv).sort((a, z) => ((inv[a].role === 'master') ? -1 : 0) - ((inv[z].role === 'master') ? -1 : 0) || a.localeCompare(z));
   if (!names.length) return;
   const terms = (($('invQ') || {}).value || '').toLowerCase().split(/\s+/).filter(Boolean);
@@ -289,7 +289,8 @@ function renderInv(inv, now) {
       const total = list.reduce((s, x) => s + (Number(x.c) || 0), 0);
       acctHits += total;
       if (terms.length && !list.length) return '';
-      return `<h4><span>${label}</span><span class="muted">${total}</span></h4>` +
+      const full = k === 'inbox' && Number(v.inboxN) >= 30 ? ' <span class="no">penuh</span>' : (k === 'fruits' && total >= 195 ? ' <span class="no">hampir penuh</span>' : '');
+      return `<h4><span>${label}${full}</span><span class="muted">${total}${k === 'inbox' ? '/30' : k === 'fruits' ? '/' + (v.role === 'master' ? 400 : 200) : ''}</span></h4>` +
         (list.length ? `<ul>${list.map(x => `<li><span>${esc(x.n)}</span><b>×${Number(x.c) || 0}</b></li>`).join('')}</ul>` : '<p class="muted" style="margin:0">Kosong</p>');
     }).join('');
     if (terms.length && !acctHits) return '';
