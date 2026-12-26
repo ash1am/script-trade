@@ -14,6 +14,7 @@ local TeleportService = game:GetService("TeleportService")
 local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil = 0, 0, 0
 local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
 local lastInboxN = -1 -- isi Market > My sales terakhir (dipakai master untuk prioritas)
+local lastInboxList = nil -- isi My sales yang belum di-claim, dikelompokkan { {n=nama, c=jumlah} } untuk web Trackstat
 local EGG_VER = "26des-1725" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
 
 if getgenv().EggHubRunning then
@@ -444,7 +445,7 @@ pushInventory = function()
         return out
     end
     local inv = { pets = toList(groups.pets), fruits = toList(groups.fruits), eggs = toList(groups.eggs), pen = toList(pen),
-        role = C.Role }
+        role = C.Role, inbox = lastInboxList or {}, inboxN = lastInboxN }
     local sig = HttpService:JSONEncode(inv)
     if sig == lastInvSig and os.time() - lastInvAt < 120 then return end
     inv.t = os.time()
@@ -1956,11 +1957,30 @@ local function claimLoop()
                 end
                 local left = inbox()
                 lastInboxN = left and #left or before
+                do -- isi My sales untuk web: "Mutasi Giant +x% Nama" x jumlah
+                    local g, src = {}, left or list
+                    for _, e in ipairs(src) do
+                        local it = type(e) == "table" and e.Item or nil
+                        if type(it) == "table" then
+                            local nm = tostring(it.Name or it.Tier or "?")
+                            local mut = tostring(it.Mutation or "Normal")
+                            if mut ~= "" and mut ~= "Normal" then nm = mut .. " " .. nm end
+                            if (tonumber(it.Giant) or 0) > 0 then nm = "Giant +" .. tostring(it.Giant) .. "% " .. nm end
+                            if it.Kind and it.Kind ~= "Fruit" then nm = nm .. " (" .. tostring(it.Kind) .. ")" end
+                            g[nm] = (g[nm] or 0) + 1
+                        end
+                    end
+                    local out = {}
+                    for k, v in pairs(g) do out[#out + 1] = { n = k, c = v } end
+                    table.sort(out, function(x, y) return x.c > y.c or (x.c == y.c and x.n < y.n) end)
+                    lastInboxList = out
+                end
                 log("Claim My sales: " .. before .. " -> " .. (left and #left or "?") .. (okMode and "" or " (belum ketemu cara claim)"))
                 pcall(function() call("PUT", "/claimlog/" .. ME, { t = os.time(), before = before, after = left and #left or -1, mode = found, tries = tries, sample = type(list[1]) == "table" and HttpService:JSONEncode(list[1]):sub(1, 300) or tostring(list[1]) }) end)
                 if not okMode then backoff = os.time() + 600 end
             elseif list then
                 lastInboxN = 0
+                lastInboxList = {}
             else
                 backoff = os.time() + 120
             end
