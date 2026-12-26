@@ -1897,7 +1897,7 @@ local function claimLoop()
     end
     local function entryId(e)
         if type(e) ~= "table" then return e end
-        return e.Id or e.id or e.Key or e.key or e.Uid or e.uid
+        return e.Index or e.index or e.Id or e.id or e.Key or e.key or e.Uid or e.uid
     end
     local found = C.ClaimMode -- { act = "...", perItem = true/false }
     local backoff = 0
@@ -1910,8 +1910,12 @@ local function claimLoop()
                 local tries = {}
                 local function test(act, perItem)
                     local r
-                    if perItem then r = inv(act, entryId(list[1])) else r = inv(act) end
-                    task.wait(1)
+                    for _ = 1, 4 do -- "Busy" = market sedang sibuk, ulangi sebentar lagi
+                        if perItem then r = inv(act, entryId(list[1])) else r = inv(act) end
+                        if codeOf(r) ~= "Busy" then break end
+                        task.wait(2)
+                    end
+                    task.wait(1.5)
                     local after = inbox()
                     local n = after and #after or before
                     tries[#tries + 1] = act .. (perItem and "(id)" or "") .. "=" .. codeOf(r) .. " " .. before .. "->" .. n
@@ -1923,7 +1927,7 @@ local function claimLoop()
                 end
                 if not okMode then
                     found = nil
-                    local cands = { { "claimAll", false }, { "claim", false }, { "claim", true }, { "collectAll", false }, { "collect", true }, { "collect", false } }
+                    local cands = { { "claim", true }, { "collect", true }, { "claimInbox", true }, { "take", true }, { "claimAll", false }, { "collectAll", false } }
                     for _, c in ipairs(cands) do
                         if test(c[1], c[2]) then found = { act = c[1], perItem = c[2] } C.ClaimMode = found writeJson(CFG_OWN, C) okMode = true break end
                         if not alive() then return end
@@ -1935,8 +1939,9 @@ local function claimLoop()
                         local l = inbox()
                         if not l or #l == 0 or tState ~= nil then break end
                         local r = inv(found.act, entryId(l[1]))
-                        if codeOf(r):lower():find("full") then break end
-                        task.wait(0.7)
+                        local cd = codeOf(r):lower()
+                        if cd:find("full") or cd:find("room") or cd:find("space") then break end
+                        task.wait(cd == "busy" and 2 or 0.8)
                     end
                 end
                 local left = inbox()
