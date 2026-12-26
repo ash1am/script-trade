@@ -1384,7 +1384,7 @@ local function hopLoop()
             -- kirim ke master hanya kalau points di atas batas; sisa barang (lebih dari 8) dihabiskan
             -- di kunjungan yang sama
             if not mp or petCount == 0 then masterSession = false end
-            local wantM = (not mFull and hasPremiumFruit()) or (SEND_PTS and pts - MAIN_KEEP >= minM)
+            local wantM = (not mFull and petCount > 0 and hasPremiumFruit()) or (SEND_PTS and pts - MAIN_KEEP >= minM) -- tanpa barang yang bisa dikirim (jeda gagal) tidak usah trade kosong
             if mp and (wantM or (masterSession and petCount > 0)) and tState == nil then
                 masterSession = true
                 holdForMaster = true
