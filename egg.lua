@@ -46,7 +46,7 @@ local CFG_OWN = "egg_hub_config_" .. LP.Name .. ".json"
 local C = getgenv().EggHub
 if type(C) == "table" then
     writeJson(CFG_OWN, C)
-    if C.Role ~= "master" then writeJson(CFG_FILE, C) end
+    if C.Role ~= "master" and C.Role ~= "tutorial" then writeJson(CFG_FILE, C) end
 else
     C = readJson(CFG_OWN) or readJson(CFG_FILE) or {}
     getgenv().EggHub = C
@@ -2027,7 +2027,25 @@ if C.Role == "main" or C.Role == "master" then task.spawn(claimLoop) end
     end)
     local okMain, err = xpcall(function()
     log("Role: " .. tostring(C.Role) .. (isPrivate() and " | private server" or " | public server"))
-    if C.Role == "main" then mainFlow() elseif C.Role == "master" then masterFlow() else senderFlow() end
+    if C.Role == "main" then mainFlow() elseif C.Role == "master" then masterFlow()
+    elseif C.Role == "tutorial" then
+        -- hanya menyelesaikan tutorial (untuk akun baru yang mau dijadikan master/akun utama), lalu diam
+        if tutorialFinished() then
+            log("Tutorial sudah selesai di akun ini")
+        else
+            local ok, attempt = runTutorial(), 1
+            while alive() and not ok do
+                attempt = attempt + 1
+                log("Tutorial belum selesai, ulang (" .. attempt .. ")")
+                task.wait(10)
+                ok = runTutorial()
+            end
+            if ok then ST.tutorialDone = true saveState() end
+        end
+        setPhase("main", "Tutorial selesai, akun siap dipakai")
+        log("Tutorial selesai. Sekarang jalankan script master/akun utama di akun ini.")
+        pcall(function() game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Egg Hub", Text = "Tutorial selesai", Duration = 15 }) end)
+    else senderFlow() end
 end, debug.traceback)
 if not okMain then
     notify("ERROR: " .. tostring(err):sub(1, 150))
