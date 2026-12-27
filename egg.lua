@@ -15,7 +15,7 @@ local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil
 local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
 local lastInboxN = -1 -- isi Market > My sales terakhir (dipakai master untuk prioritas)
 local lastInboxList = nil -- isi My sales yang belum di-claim, dikelompokkan { {n=nama, c=jumlah} } untuk web Trackstat
-local EGG_VER = "28des-2dd-b" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
+local EGG_VER = "28des-rule" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -924,8 +924,60 @@ local function isPremiumFruit(t)
     return need ~= nil and (tonumber(t:GetAttribute("XP")) or 0) >= math.min(need, GP_STOCK_MAX)
 end
 local BAG_FULL = tonumber(C.BagFull) or 180 -- tas buah akun main maks 200: mulai setor ke master dari angka ini
+-- 28 Des: ATURAN KIRIM dari Firebase /sendrule/<role> (main = main ke master, master = master ke live).
+-- Kalau aturan ada (dan on ~= false), hanya buah yang cocok yang dikirim, dan akun hanya berangkat setor
+-- kalau punya buah yang cocok. Isi aturan (semua opsional):
+--   minXP = 1e39 (XP minimal), minGiant = 1000 (Giant % minimal), muts = {"Glitched","Divine"} (ada salah satu),
+--   names = {"Gravity Papaya"} (nama buah), match = "all" (semua syarat) / "any" (salah satu),
+--   sort = "xp" (XP terbesar duluan) / "giant" (Giant % terbesar duluan) / "rarity" (bawaan)
+-- Kosongkan /sendrule/<role> untuk kembali ke aturan bawaan. Dibaca ulang tiap 60 detik.
+local SEND_RULE, sendRuleAt = nil, 0
+local function giantOf(t)
+    local g = tonumber(t:GetAttribute("Giant")) if g then return g end
+    return tonumber(t.Name:match("Giant%s*%+?(%d+)%%")) or 0
+end
+local function refreshSendRule()
+    if os.time() - sendRuleAt < 60 then return SEND_RULE end
+    sendRuleAt = os.time()
+    local ok, r = call("GET", "/sendrule/" .. tostring(C.Role))
+    if ok then
+        local old = SEND_RULE
+        SEND_RULE = (type(r) == "table" and r.on ~= false) and r or nil
+        if (old == nil) ~= (SEND_RULE == nil) then log(SEND_RULE and "Aturan kirim aktif dari web" or "Aturan kirim dimatikan, kembali ke bawaan") end
+    end
+    return SEND_RULE
+end
+local function ruleMatch(t, r)
+    if t:GetAttribute("Fruit") == nil then return false end
+    local conds = {}
+    if tonumber(r.minXP) then table.insert(conds, (tonumber(t:GetAttribute("XP")) or 0) >= tonumber(r.minXP)) end
+    if tonumber(r.minGiant) then table.insert(conds, giantOf(t) >= tonumber(r.minGiant)) end
+    if type(r.muts) == "table" and #r.muts > 0 then
+        local hit, txt = false, t.Name .. " " .. tostring(t:GetAttribute("Mutation") or "")
+        for _, m in ipairs(r.muts) do if txt:find(tostring(m), 1, true) then hit = true break end end
+        table.insert(conds, hit)
+    end
+    if type(r.names) == "table" and #r.names > 0 then
+        local hit, f = false, tostring(t:GetAttribute("Fruit"))
+        for _, m in ipairs(r.names) do if f == tostring(m) then hit = true break end end
+        table.insert(conds, hit)
+    end
+    if #conds == 0 then return false end
+    if r.match == "any" then for _, c in ipairs(conds) do if c then return true end end return false end
+    for _, c in ipairs(conds) do if not c then return false end end
+    return true
+end
 local function hasPremiumFruit()
     if os.time() < fruitFullUntil then return false end
+    local rule = refreshSendRule()
+    if rule then
+        for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
+            if holder then for _, t in ipairs(holder:GetChildren()) do
+                if t:IsA("Tool") and not rejectedItems[t] and ruleMatch(t, rule) then return true end
+            end end
+        end
+        return false
+    end
     local total, sendable = 0, 0
     for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
         if holder then
@@ -965,6 +1017,12 @@ local function rarityScore(t)
     local giant = math.clamp(tonumber(t:GetAttribute("Giant")) or 0, 0, 1000)
     return best * 100000 + n * 1000 + giant
 end
+local function itemScore(t)
+    local r = SEND_RULE
+    if r and r.sort == "xp" then return tonumber(t:GetAttribute("XP")) or 0 end
+    if r and r.sort == "giant" then return giantOf(t) * 1e7 + rarityScore(t) end
+    return rarityScore(t)
+end
 local function myItems() local keptSpare = 0 -- Quantum Berry < 100 Ud tidak pernah dikirim (stok inkubator); yang >= 100 Ud dikirim ke master
     local list = {}
     for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
@@ -972,7 +1030,8 @@ local function myItems() local keptSpare = 0 -- Quantum Berry < 100 Ud tidak per
             for _, t in ipairs(holder:GetChildren()) do
                 if t:IsA("Tool") and not rejectedItems[t] then
                     local pid, eid = t:GetAttribute("PetId"), t:GetAttribute("EggId")
-                    if ITEM_FILTER then if t:GetAttribute("Fruit") ~= nil and ITEM_FILTER(t) then table.insert(list, { "fruit", t, t, rarityScore(t) }) end
+                    if ITEM_FILTER then if t:GetAttribute("Fruit") ~= nil and ITEM_FILTER(t) then table.insert(list, { "fruit", t, t, itemScore(t) }) end
+                    elseif SEND_RULE and C.Role == "main" then if ruleMatch(t, SEND_RULE) then table.insert(list, { "fruit", t, t, itemScore(t) }) end
                     elseif FRUIT_ONLY and t:GetAttribute("Fruit") == nil then -- mode buah saja: pet/telur tidak dikirim
                     elseif pid ~= nil then table.insert(list, { "pet", tostring(pid), t, rarityScore(t) })
                     elseif t:GetAttribute("Fruit") ~= nil and os.time() >= fruitFullUntil then if isGardenStock(t) then keptSpare = keptSpare + 1 else table.insert(list, { "fruit", t, t, rarityScore(t) }) end
@@ -1743,12 +1802,14 @@ end
 -- hanya kalau akun live sedang online di public server. Points tidak dikirim ke live.
 local LIVE_MIN_XP = tonumber(C.LiveMinXP) or 2e39 -- 28 Des: ikut batas panen 2 Dd
 local function isLiveItem(t)
+    if SEND_RULE then return ruleMatch(t, SEND_RULE) end
     if (tonumber(t:GetAttribute("XP")) or 0) >= LIVE_MIN_XP then return true end
     return t.Name:find("Glitched", 1, true) ~= nil or tostring(t:GetAttribute("Mutation") or ""):find("Glitched", 1, true) ~= nil
 end
 local liveTried = {}
 local function liveTripCheck()
     if C.LiveSend == false then return false end
+    refreshSendRule()
     ITEM_FILTER = isLiveItem
     local okN, n = pcall(function() return #myItems() end)
     ITEM_FILTER = nil
