@@ -15,7 +15,7 @@ local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil
 local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
 local lastInboxN = -1 -- isi Market > My sales terakhir (dipakai master untuk prioritas)
 local lastInboxList = nil -- isi My sales yang belum di-claim, dikelompokkan { {n=nama, c=jumlah} } untuk web Trackstat
-local EGG_VER = "28des-2dd" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
+local EGG_VER = "28des-2dd-b" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -1741,7 +1741,7 @@ end
 
 -- 28 Des: tier LIVE (di atas master). Master mengantar buah Glitched dan buah XP >= 3 Dd ke akun live,
 -- hanya kalau akun live sedang online di public server. Points tidak dikirim ke live.
-local LIVE_MIN_XP = tonumber(C.LiveMinXP) or 3e39
+local LIVE_MIN_XP = tonumber(C.LiveMinXP) or 2e39 -- 28 Des: ikut batas panen 2 Dd
 local function isLiveItem(t)
     if (tonumber(t:GetAttribute("XP")) or 0) >= LIVE_MIN_XP then return true end
     return t.Name:find("Glitched", 1, true) ~= nil or tostring(t:GetAttribute("Mutation") or ""):find("Glitched", 1, true) ~= nil
@@ -1766,7 +1766,7 @@ local function liveTripCheck()
     local lp = best.jobId == game.JobId and findPlayer(best.by)
     if lp then
         setPhase("master", "Master: antar " .. n .. " buah ke live " .. lp.Name)
-        log("Live " .. lp.Name .. " di server ini, kirim " .. n .. " buah (Glitched / >= 3 Dd)")
+        log("Live " .. lp.Name .. " di server ini, kirim " .. n .. " buah (Glitched / >= 2 Dd)")
         for _ = 1, 8 do
             ITEM_FILTER = isLiveItem
             local left = #myItems()
