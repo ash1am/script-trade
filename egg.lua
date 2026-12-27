@@ -15,7 +15,7 @@ local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil
 local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
 local lastInboxN = -1 -- isi Market > My sales terakhir (dipakai master untuk prioritas)
 local lastInboxList = nil -- isi My sales yang belum di-claim, dikelompokkan { {n=nama, c=jumlah} } untuk web Trackstat
-local EGG_VER = "27des-2310" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
+local EGG_VER = "27des-2330" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -890,8 +890,19 @@ local rejectedItems = setmetatable({}, { __mode = "k" }) -- Tool yang ditolak ga
 -- Barang ke master: hanya buah (pet/telur/cokelat tidak). Points dikirim lagi (23 Des), tiap akun utama
 -- menyisakan MainKeep points (default 50.000). Matikan kirim points dengan SendPoints = false.
 local FRUIT_ONLY = C.SendPets ~= true
-local SEND_PTS = C.SendPoints == true -- 26 Des: akun main hanya kirim buah; points dikirim lagi kalau SendPoints = true
+local SEND_PTS = C.SendPoints ~= false -- 27 Des: akun main kirim points lagi; matikan dengan SendPoints = false
 local MAIN_KEEP = tonumber(C.MainKeep) or 50000
+-- 27 Des: saldo tiap master dijaga maksimal MasterCap (30.000). Akun main hanya mengirim kekurangannya,
+-- dan baru datang khusus untuk points kalau kekurangannya minimal PtsTrip (5.000). Master yang belum
+-- melaporkan saldonya (script lama) tidak dikirimi points.
+local MASTER_CAP = tonumber(C.MasterCap) or 30000
+local PTS_TRIP = tonumber(C.PtsTrip) or 5000
+local function ptsFor(mi, pts)
+    local mp = mi and tonumber(mi.points)
+    if not SEND_PTS or not mp then return 0 end
+    return math.max(0, math.min(pts - MAIN_KEEP, MASTER_CAP - mp))
+end
+local sendPtsLimit = nil -- dipakai sendPoints: jumlah points maksimal untuk master yang sedang dituju
 local PREMIUM_MUTS = { "Nebula", "Divine", "Glitched" }
 -- buah kebun (inkubator): hanya Gravity Papaya, dipanen di 5 Dd (5e39). Quantum Berry tidak ditanam lagi;
 -- Quantum Berry yang masih di pot langsung diambil (25 Des), yang >= 100 Ud tetap dikirim ke master.
@@ -990,6 +1001,7 @@ local function sendPoints(target, withPets, itemsOnly, skipItems)
         local keep = tonumber(C.KeepPoints) or 0
         if C.Role == "main" then keep = math.max(keep, MAIN_KEEP) end
         amount = math.floor(bal - keep)
+        if C.Role == "main" then amount = math.min(amount, sendPtsLimit or 0) end
     else
         amount = math.floor(tonumber(C.Points) or 0)
     end
@@ -1419,13 +1431,14 @@ local function hopLoop()
             -- kirim ke master hanya kalau points di atas batas; sisa barang (lebih dari 8) dihabiskan
             -- di kunjungan yang sama
             if not mp or petCount == 0 then masterSession = false end
-            local wantM = (not mFull and petCount > 0 and hasPremiumFruit()) or (SEND_PTS and pts - MAIN_KEEP >= minM) -- tanpa barang yang bisa dikirim (jeda gagal) tidak usah trade kosong
+            local give = ptsFor(ms, pts) sendPtsLimit = give
+            local wantM = (not mFull and petCount > 0 and hasPremiumFruit()) or give >= PTS_TRIP -- tanpa barang yang bisa dikirim (jeda gagal) tidak usah trade kosong
             if mp and (wantM or (masterSession and petCount > 0)) and tState == nil then
                 masterSession = true
                 holdForMaster = true
-                local itemsOnly = not SEND_PTS or pts - MAIN_KEEP < minM
+                local itemsOnly = give <= 0
                 setPhase("main", "Akun utama: kirim ke master " .. mp.Name)
-                log("Master " .. mp.Name .. " di server ini, kirim " .. (itemsOnly and 0 or math.max(0, pts - MAIN_KEEP)) .. " points + " .. petCount .. " pet/buah/telur")
+                log("Master " .. mp.Name .. " di server ini, kirim " .. (itemsOnly and 0 or give) .. " points + " .. petCount .. " pet/buah/telur")
                 local okM, res, sentPets = sendPoints(mp, true, itemsOnly, mFull or os.time() < noPetsUntil)
                 if not okM or ((sentPets or 0) == 0 and petCount > 0) then
                     -- pet tidak bisa dikirim: jangan coba lagi selama 10 menit (hindari spam trade)
@@ -1482,7 +1495,7 @@ local function hopLoop()
             local pts = getPoints() or 0
             local minM = tonumber(mi and mi.min) or 10000
             -- hanya menunggu kalau ada master yang online
-            local wantDeposit = mi ~= nil and (((mi.full ~= true) and hasPremiumFruit()) or (SEND_PTS and pts - MAIN_KEEP >= minM))
+            local wantDeposit = mi ~= nil and (((mi.full ~= true) and hasPremiumFruit()) or ptsFor(mi, pts) >= PTS_TRIP)
             local WAIT_MAX = tonumber(C.MasterWaitSec) or 600
             local goMaster = false
             if not wantDeposit then
@@ -1768,7 +1781,7 @@ local function masterFlow()
         local now = os.time()
         local players = #Players:GetPlayers()
         call("PUT", "/masters/" .. ME, { by = ME, target = "", jobId = game.JobId, placeId = game.PlaceId,
-            players = players, min = MIN, full = os.time() - fullSeenAt < 300, t = now, ver = EGG_VER })
+            players = players, min = MIN, full = os.time() - fullSeenAt < 300, t = now, ver = EGG_VER, points = getPoints() })
         local busy = tState ~= nil or now - lastTradeAt < 30
         if players >= 8 and not busy then
             fullSince = fullSince or now
