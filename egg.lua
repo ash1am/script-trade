@@ -15,7 +15,7 @@ local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil
 local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
 local lastInboxN = -1 -- isi Market > My sales terakhir (dipakai master untuk prioritas)
 local lastInboxList = nil -- isi My sales yang belum di-claim, dikelompokkan { {n=nama, c=jumlah} } untuk web Trackstat
-local EGG_VER = "27des-1950" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
+local EGG_VER = "27des-2310" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -1910,7 +1910,9 @@ local function deleteLoop()
         end
     end
 end
-if C.Role == "main" then task.spawn(deleteLoop) end
+-- 27 Des: akun baru menjalankan tutorial dulu; loop tas/market baru jalan setelah tutorial selesai
+local function afterTutorial(fn) return function() while alive() and not tutorialFinished() do task.wait(5) end if alive() then fn() end end end
+if C.Role == "main" then task.spawn(afterTutorial(deleteLoop)) end
 -- CLAIM OTOMATIS (akun main & master): barang hasil beli di Market > My sales diambil ke tas.
 -- Kalau My sales penuh (30), market menolak semua pembelian dengan kode "CollectFirst".
 -- Nama perintah claim belum pasti: dicoba beberapa kemungkinan, yang berhasil disimpan dan dilaporkan ke /claimlog.
@@ -2015,7 +2017,7 @@ local function claimLoop()
         end
     end
 end
-if C.Role == "main" or C.Role == "master" then task.spawn(claimLoop) end
+if C.Role == "main" or C.Role == "master" then task.spawn(afterTutorial(claimLoop)) end
     local gardenFail = {} local function gardenUpgradeOnce() local plots = workspace:FindFirstChild("Plots") local plot = plots and plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId"))) local garden = plot and plot:FindFirstChild("Base") and plot.Base:FindFirstChild("Garden") local eg = RS:FindFirstChild("EggGame") local R = eg and eg:FindFirstChild("Remotes") and eg.Remotes:FindFirstChild("Garden") if not garden or not R then return end for _, kind in ipairs({ "Speed", "Luck" }) do local sign = garden:FindFirstChild("Sign" .. kind) if sign and sign:GetAttribute("Locked") ~= true then local price = tonumber(sign:GetAttribute("Price")) or -1 local lvl = tonumber(sign:GetAttribute("Level")) or 0 local unlock = sign:GetAttribute("Unlock") == true local key = kind .. lvl .. tostring(unlock) local pts = getPoints() or 0 if price >= 0 and pts >= price and os.time() >= (gardenFail[key] or 0) then goTo(posOf(sign), 20, 8) local tries = unlock and { 1 } or { lvl + 1 } for _, target in ipairs(tries) do pcall(function() if unlock then R:InvokeServer("HoldBegin", "Unlock", 1) else R:InvokeServer("HoldBegin", kind, target) end end) task.wait(1.1) pcall(function() if unlock then R:InvokeServer("Unlock", kind, 1) else R:InvokeServer("Upgrade", kind, target) end end) task.wait(1.5) if (tonumber(sign:GetAttribute("Level")) or 0) ~= lvl or (sign:GetAttribute("Unlock") == true) ~= unlock then log("Garden: " .. (unlock and "buka " or "upgrade ") .. kind .. " ke Lv " .. tostring(sign:GetAttribute("Level")) .. ", bayar " .. price .. " points") return end end gardenFail[key] = os.time() + 600 log("Garden: " .. kind .. " gagal di-upgrade, coba lagi 10 menit") return end end end end local function gardenUpgradeLoop() if C.Garden == false or C.GardenUpgrade == false then return end while alive() do task.wait(7) if tState == nil and os.time() - lastTradeAt > 20 then pcall(gardenUpgradeOnce) end end end if C.Role == "main" or C.Role == "master" then task.spawn(gardenUpgradeLoop) end
     -- DETEKTOR GLITCHED dari pengumuman game (remote Announce): "A Glitched <buah> appeared in Zone N (Nama)!"
     task.spawn(function()
@@ -2055,6 +2057,22 @@ if C.Role == "main" or C.Role == "master" then task.spawn(claimLoop) end
     end)
     local okMain, err = xpcall(function()
     log("Role: " .. tostring(C.Role) .. (isPrivate() and " | private server" or " | public server"))
+    -- 27 Des: main/master di akun yang belum tutorial: selesaikan tutorial dulu (diulang tiap 10 detik), lalu lanjut.
+    -- Matikan dengan Tutorial = false di getgenv().EggHub.
+    if (C.Role == "main" or C.Role == "master") and C.Tutorial ~= false and not tutorialFinished() then
+        log("Akun ini belum tutorial: jalankan tutorial dulu, setelah itu lanjut sebagai " .. tostring(C.Role))
+        local tOk, attempt = runTutorial(), 1
+        while alive() and not tOk and not tutorialFinished() do
+            attempt = attempt + 1
+            log("Tutorial belum selesai, ulang (" .. attempt .. ")")
+            task.wait(10)
+            tOk = runTutorial()
+        end
+        if not alive() then return end
+        ST.tutorialDone = true saveState()
+        log("Tutorial selesai, lanjut sebagai " .. tostring(C.Role))
+        notify("Tutorial selesai, lanjut sebagai " .. tostring(C.Role))
+    end
     if C.Role == "main" then mainFlow() elseif C.Role == "master" then masterFlow()
     elseif C.Role == "tutorial" then
         -- hanya menyelesaikan tutorial (untuk akun baru yang mau dijadikan master/akun utama), lalu diam
