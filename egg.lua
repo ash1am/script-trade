@@ -15,7 +15,7 @@ local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil
 local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
 local lastInboxN = -1 -- isi Market > My sales terakhir (dipakai master untuk prioritas)
 local lastInboxList = nil -- isi My sales yang belum di-claim, dikelompokkan { {n=nama, c=jumlah} } untuk web Trackstat
-local EGG_VER = "28des-0110" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
+local EGG_VER = "28des-2dd" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -910,18 +910,11 @@ local PREMIUM_MUTS = { "Nebula", "Divine", "Glitched" }
 -- Quantum Berry yang masih di pot langsung diambil (25 Des), yang >= 100 Ud tetap dikirim ke master.
 -- di bawah batas itu buah ini tidak pernah dikirim ke master (stok pot); yang sudah lewat batas dikirim.
 local GARDEN_MAIN = tostring(C.GardenBuy or "Gravity Papaya")
-local GARDEN_NEED = { [GARDEN_MAIN] = tonumber(C.GPMinXP) or 5e39 }
+local GARDEN_NEED = { [GARDEN_MAIN] = tonumber(C.GPMinXP) or 2e39 } -- 28 Des: panen rata di 2 Dd
 local QB_RIPE = tonumber(C.QBMinXP) or 1e38
 local function gardenNeed(name) return GARDEN_NEED[tostring(name or "")] end
--- 28 Des: panen bertingkat. Target tetap GPMinXP (5 Dd). Kalau lewat GPWait5 jam (bawaan 20) belum 5 Dd -> panen di 3 Dd;
--- kalau lewat GPWait3 jam (bawaan 24) belum 3 Dd -> panen di 1 Dd. XP yang tidak naik GPStall jam (bawaan 2) juga dipanen
--- di tingkat yang sudah dicapai. Gravity Papaya di tas >= 1 Dd = hasil panen (dikirim, tidak ditanam lagi);
--- < 1 Dd = bibit untuk pot.
-local GP_TIERS = { 5e39, 3e39, 1e39 }
+-- 28 Des: Gravity Papaya di tas >= 1 Dd = hasil panen (dikirim, tidak ditanam lagi); < 1 Dd = bibit untuk pot.
 local GP_STOCK_MAX = tonumber(C.GPStockMax) or 1e39
-local GP_WAIT5 = (tonumber(C.GPWait5) or 20) * 3600
-local GP_WAIT3 = (tonumber(C.GPWait3) or 24) * 3600
-local GP_STALL = (tonumber(C.GPStall) or 2) * 3600
 local function isGardenStock(t) local need = gardenNeed(t:GetAttribute("Fruit")) return need ~= nil and (tonumber(t:GetAttribute("XP")) or 0) < math.min(need, GP_STOCK_MAX) end
 local function isPremiumFruit(t)
     local s = t.Name .. " " .. tostring(t:GetAttribute("Mutation") or "")
@@ -1988,20 +1981,7 @@ local GARDEN_MIN_XP = tonumber(C.GardenMinXP) or 1e38 local GARDEN_FRUIT = C.Gar
 local function bagFruitCount() local n = 0 for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do if holder then for _, t in ipairs(holder:GetChildren()) do if t:IsA("Tool") and t:GetAttribute("Fruit") ~= nil then n = n + 1 end end end end return n end
 local BAG_CAP = tonumber(C.BagCap) or ((C.Role == "master" or C.Role == "live") and 400 or 200)
 local potWatch = nil
-local function potRipe(pf, xp, need)
-    local now = os.time()
-    if xp >= need then return true end
-    if not potWatch or potWatch.key ~= pf then
-        local since = now
-        pcall(function() local okG, g = call("GET", "/garden/" .. ME) if okG and type(g) == "table" and tonumber(g.at) then since = tonumber(g.at) end end)
-        potWatch = { key = pf, since = since, best = xp, grewAt = now }
-    end
-    if xp > potWatch.best * 1.001 then potWatch.best = xp potWatch.grewAt = now end
-    local age, stalled = now - potWatch.since, now - potWatch.grewAt >= GP_STALL
-    if xp >= GP_TIERS[2] and (age >= GP_WAIT5 or stalled) then return true end
-    if xp >= GP_TIERS[3] and (age >= GP_WAIT3 or stalled) then return true end
-    return false
-end
+local function potRipe(pf, xp, need) return xp >= need end
 local function gardenLoop() if C.Garden == false then return end local announced = false while alive() do task.wait(5) if LP:GetAttribute("GardenUnlocked") ~= true then if not announced then log("Garden belum terbuka di akun ini, fitur pot dilewati") announced = true end task.wait(55) elseif tState == nil and os.time() - lastTradeAt > 20 then pcall(function() local plots = workspace:FindFirstChild("Plots") local plot = plots and plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId"))) local garden = plot and plot:FindFirstChild("Base") and plot.Base:FindFirstChild("Garden") local prompt = garden and garden:FindFirstChild("GardenPrompt", true) if not prompt then return end local planted = garden:FindFirstChild("PlantedFruit") local cur = tostring(LP:GetAttribute("GardenFruit") or "") if cur ~= "" and planted then local xp = tonumber(planted:GetAttribute("XP")) or 0 local pf = tostring(planted:GetAttribute("Fruit") or "") local pname = pf ~= "" and pf or cur:match('"Fruit":"([^"]+)"') local pneed = gardenNeed(pname) local wrong = pname ~= nil and pneed == nil if not gardenSeenOnce then gardenSeenOnce = true pcall(function() local okG, g = call("GET", "/garden/" .. ME) if okG and g == nil then call("PUT", "/garden/" .. ME, { fruit = pf, at = os.time(), xp0 = xp, partial = true }) end end) end local ripe = (pneed ~= nil and potRipe(pf, xp, pneed)) or wrong if ripe and bagFruitCount() >= BAG_CAP then if potFullFor ~= pf .. "|" .. tostring(xp) then potFullFor = pf .. "|" .. tostring(xp) log("Pot: " .. tostring(pf) .. " XP " .. string.format("%.3g", xp) .. " sudah matang, tapi tas buah penuh (" .. BAG_CAP .. "), menunggu setor ke master") end elseif ripe then potWatch = nil potFullFor = nil if gardenLoggedFor ~= planted then gardenLoggedFor = planted pcall(function() local okG, g = call("GET", "/garden/" .. ME) local at = okG and type(g) == "table" and tonumber(g.at) or nil call("POST", "/gardenlog/" .. ME, { t = os.time(), sec = at and (os.time() - at) or -1, xp = xp, xp0 = okG and type(g) == "table" and g.xp0 or nil, partial = okG and type(g) == "table" and g.partial or nil, mut = tostring(planted:GetAttribute("Mutation") or ""), fruit = pf, wrong = wrong }) call("DELETE", "/garden/" .. ME) end) end log("Pot: ambil " .. tostring(planted:GetAttribute("Fruit")) .. " XP " .. string.format("%.3g", xp) .. " mutasi " .. tostring(planted:GetAttribute("Mutation"))) firePrompt(prompt) waitUntil(function() return tostring(LP:GetAttribute("GardenFruit") or "") == "" end, 5) end elseif cur == "" then local pick, best, bestRank for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do if holder then for _, t in ipairs(holder:GetChildren()) do local need = t:IsA("Tool") and gardenNeed(t:GetAttribute("Fruit")) if need then local xp = tonumber(t:GetAttribute("XP")) or 0 local rank = t:GetAttribute("Fruit") == GARDEN_MAIN and 1 or 0 if xp < math.min(need, GP_STOCK_MAX) and (not best or rank > bestRank or (rank == bestRank and xp > best)) then pick, best, bestRank = t, xp, rank end end end end end if not pick then return end local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid") if not hum then return end hum:EquipTool(pick) task.wait(0.4) firePrompt(prompt) if waitUntil(function() return tostring(LP:GetAttribute("GardenFruit") or "") ~= "" end, 5) then gardenLoggedFor = nil log("Pot: tanam " .. pick.Name) pcall(call, "PUT", "/garden/" .. ME, { fruit = pick.Name, at = os.time(), xp0 = best }) end pcall(function() hum:UnequipTools() end) end end) end end end if C.Role == "main" or C.Role == "master" then task.spawn(gardenLoop) end
 -- HAPUS BUAH SAMPAH (akun main): tas tidak penuh. Dihapus satu per satu lewat menu tas game (tanpa dapat uang).
 -- Iron Pinecone mutasi Normal (Giant boleh), Quantum Berry < 100 Ud. Buah Nebula/Divine/Glitched/Candy Cane tidak pernah dihapus.
