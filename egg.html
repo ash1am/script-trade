@@ -200,11 +200,24 @@ async function purgeOld(bots, now) {
   $('autoDel').textContent = `Akun offline lebih dari 1 hari dihapus otomatis (barusan ${ok} akun).`;
 }
 
+// 27 Des: urutkan barang dari yang paling langka (sama dengan urutan kirim di egg.lua):
+// mutasi tertinggi, lalu jumlah mutasi, lalu Giant %, lalu jumlah barang.
+const MUT_ORDER = ['Shiny', 'Wet', 'Bloom', 'Electric', 'Chocolate', 'Gold', 'Toxic', 'Candy Cane', 'Diamond',
+  'Rainbow', 'Volcanic', 'Dark Matter', 'Frozen', 'Void', 'Astral', 'Nebula', 'Divine', 'Glitched', 'Jolly', 'Aurora'];
+function rarity(name) {
+  const s = String(name || '');
+  let best = 0, n = 0;
+  MUT_ORDER.forEach((m, i) => { if (new RegExp('(^|[\\s+:])' + m + '(?=[\\s+]|$)').test(s)) { n++; best = Math.max(best, i + 1); } });
+  const g = s.match(/Giant\s*\+?(\d+)%/);
+  return best * 100000 + n * 1000 + (g ? Math.min(1000, Number(g[1])) : 0);
+}
+const byRarity = (a, z, ca, cz) => rarity(z) - rarity(a) || (cz - ca) || String(a).localeCompare(String(z));
+
 function card(name, b, now) {
   const st = b.state || {};
   const on = now - (st.updated || 0) < ONLINE;
   const bag = st.bag && Object.keys(st.bag).length
-    ? Object.entries(st.bag).sort((a, z) => z[1] - a[1]).map(([k, v]) => `${esc(k)} × ${v}`).join('<br>') : '<span class="muted">Belum terbaca</span>';
+    ? Object.entries(st.bag).sort((a, z) => byRarity(a[0], z[0], a[1], z[1])).map(([k, v]) => `${esc(k)} × ${v}`).join('<br>') : '<span class="muted">Belum terbaca</span>';
   const statsTxt = st.stats ? Object.entries(st.stats).map(([k, v]) => `${k}: ${v}`).join('\n') : '';
   return `<article class="card">
     <h3><span class="dot ${on ? 'on' : ''}"></span>${esc(st.name || name)}
@@ -284,7 +297,7 @@ function renderInv(inv, now) {
     const on = now - (v.t || 0) < 180;
     let acctHits = 0;
     const sec = KIND.map(([k, label]) => {
-      const all = Array.isArray(v[k]) ? v[k] : [];
+      const all = (Array.isArray(v[k]) ? v[k] : []).slice().sort((a, z) => byRarity(a.n, z.n, Number(a.c) || 0, Number(z.c) || 0));
       const list = terms.length ? all.filter(x => hit(x.n)) : all;
       const total = list.reduce((s, x) => s + (Number(x.c) || 0), 0);
       acctHits += total;
