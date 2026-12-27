@@ -15,7 +15,7 @@ local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil
 local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
 local lastInboxN = -1 -- isi Market > My sales terakhir (dipakai master untuk prioritas)
 local lastInboxList = nil -- isi My sales yang belum di-claim, dikelompokkan { {n=nama, c=jumlah} } untuk web Trackstat
-local EGG_VER = "27des-2330" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
+local EGG_VER = "28des-0040" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -46,7 +46,7 @@ local CFG_OWN = "egg_hub_config_" .. LP.Name .. ".json"
 local C = getgenv().EggHub
 if type(C) == "table" then
     writeJson(CFG_OWN, C)
-    if C.Role ~= "master" and C.Role ~= "tutorial" then writeJson(CFG_FILE, C) end
+    if C.Role ~= "master" and C.Role ~= "tutorial" and C.Role ~= "live" then writeJson(CFG_FILE, C) end
 else
     C = readJson(CFG_OWN) or readJson(CFG_FILE) or {}
     getgenv().EggHub = C
@@ -471,7 +471,7 @@ if fbOn then
                         bag = bag, inbox = lastInboxN, prio = prio, ver = EGG_VER })
                 end)
             end
-            if C.Role == "main" or C.Role == "master" then pcall(pushInventory) end
+            if C.Role == "main" or C.Role == "master" or C.Role == "live" then pcall(pushInventory) end
             task.wait(15)
         end
     end)
@@ -799,13 +799,14 @@ if Trade then
         lastTradeAt = os.time()
         if kind == "state" and type(data) == "table" then tState = data
         elseif kind == "closed" then tClosed = true; tState = nil
-        elseif kind == "requested" and tonumber(data) and C.Role == "master" then
-            -- master: hanya terima dari akun utama (role "main" di Firebase), tidak dari pengirim / pengumpul
+        elseif kind == "requested" and tonumber(data) and (C.Role == "master" or C.Role == "live") then
+            -- master: hanya terima dari akun utama (role "main"); live: hanya terima dari master (28 Des)
+            local wantRole = C.Role == "live" and "master" or "main"
             task.spawn(function()
                 local p = Players:GetPlayerByUserId(data)
                 local ok, r = false, nil
                 if p then ok, r = call("GET", "/bots/" .. fbKey(p.Name) .. "/state/role") end
-                if ok and r == "main" then
+                if ok and r == wantRole then
                     log("Master: terima request dari akun utama " .. p.Name)
                     task.wait(0.3)
                     pcall(Trade.FireServer, Trade, "answer", data, true)
@@ -884,6 +885,7 @@ local function myEggTools()
 end
 local noPetsUntil = 0
 local rejectedItems = setmetatable({}, { __mode = "k" }) -- Tool yang ditolak game, tidak dicoba lagi
+local ITEM_FILTER = nil -- 28 Des: kalau diisi, myItems() hanya mengambil buah yang lolos filter ini (master -> live)
 -- semua barang yang bisa dikirim: { kind, value(s), tool }
 -- MODE BUAH SAJA (default): akun utama tidak kirim points/pet/telur/cokelat ke master,
 -- dan baru datang ke master kalau punya buah minimal Nebula (Nebula/Divine/Glitched) atau Quantum Berry >= 100 Ud.
@@ -968,7 +970,8 @@ local function myItems() local keptSpare = 0 -- Quantum Berry < 100 Ud tidak per
             for _, t in ipairs(holder:GetChildren()) do
                 if t:IsA("Tool") and not rejectedItems[t] then
                     local pid, eid = t:GetAttribute("PetId"), t:GetAttribute("EggId")
-                    if FRUIT_ONLY and t:GetAttribute("Fruit") == nil then -- mode buah saja: pet/telur tidak dikirim
+                    if ITEM_FILTER then if t:GetAttribute("Fruit") ~= nil and ITEM_FILTER(t) then table.insert(list, { "fruit", t, t, rarityScore(t) }) end
+                    elseif FRUIT_ONLY and t:GetAttribute("Fruit") == nil then -- mode buah saja: pet/telur tidak dikirim
                     elseif pid ~= nil then table.insert(list, { "pet", tostring(pid), t, rarityScore(t) })
                     elseif t:GetAttribute("Fruit") ~= nil and os.time() >= fruitFullUntil then if isGardenStock(t) then keptSpare = keptSpare + 1 else table.insert(list, { "fruit", t, t, rarityScore(t) }) end
                     elseif eid ~= nil then table.insert(list, { "egg", tostring(eid), t, rarityScore(t) }) end
@@ -1734,6 +1737,105 @@ local function glitchCheck()
     return false
 end
 
+-- 28 Des: tier LIVE (di atas master). Master mengantar buah Glitched dan buah XP >= 3 Dd ke akun live,
+-- hanya kalau akun live sedang online di public server. Points tidak dikirim ke live.
+local LIVE_MIN_XP = tonumber(C.LiveMinXP) or 3e39
+local function isLiveItem(t)
+    if (tonumber(t:GetAttribute("XP")) or 0) >= LIVE_MIN_XP then return true end
+    return t.Name:find("Glitched", 1, true) ~= nil or tostring(t:GetAttribute("Mutation") or ""):find("Glitched", 1, true) ~= nil
+end
+local liveTried = {}
+local function liveTripCheck()
+    if C.LiveSend == false then return false end
+    ITEM_FILTER = isLiveItem
+    local okN, n = pcall(function() return #myItems() end)
+    ITEM_FILTER = nil
+    if not okN or n == 0 then return false end
+    local ok, lives = call("GET", "/lives")
+    if not ok or type(lives) ~= "table" then return false end
+    local now, best = os.time(), nil
+    for name, lv in pairs(lives) do
+        if type(lv) == "table" and lv.jobId and lv.private ~= true and now - (tonumber(lv.t) or 0) < 90 then
+            if lv.jobId == game.JobId and findPlayer(lv.by or name) then best = lv break end
+            if (tonumber(lv.players) or 8) < 8 and now > (liveTried[lv.jobId] or 0) and not best then best = lv end
+        end
+    end
+    if not best then return false end
+    local lp = best.jobId == game.JobId and findPlayer(best.by)
+    if lp then
+        setPhase("master", "Master: antar " .. n .. " buah ke live " .. lp.Name)
+        log("Live " .. lp.Name .. " di server ini, kirim " .. n .. " buah (Glitched / >= 3 Dd)")
+        for _ = 1, 8 do
+            ITEM_FILTER = isLiveItem
+            local left = #myItems()
+            if left == 0 or not alive() then ITEM_FILTER = nil break end
+            local okS, res = sendPoints(lp, true, true, false)
+            ITEM_FILTER = nil
+            if not okS then
+                log("Kirim ke live gagal: " .. tostring(res) .. ", coba lagi 10 menit")
+                liveTried[best.jobId] = now + 600
+                break
+            end
+            task.wait(3)
+        end
+        ITEM_FILTER = nil
+        return true
+    end
+    liveTried[best.jobId] = now + 180
+    setPhase("master", "Master: pindah ke server live " .. tostring(best.by))
+    log("Ada " .. n .. " buah untuk live " .. tostring(best.by) .. ", pindah ke servernya")
+    lastTeleportError = nil
+    pcall(function() TeleportService:TeleportToPlaceInstance(best.placeId or game.PlaceId, best.jobId, LP) end)
+    waitUntil(function() return lastTeleportError ~= nil end, 25)
+    if lastTeleportError then log("Gagal masuk ke server live: " .. tostring(lastTeleportError)) end
+    return true
+end
+local function liveFlow()
+    -- Live diam di satu server; master yang datang mengantar buah Glitched / >= 3 Dd.
+    setPhase("live", "Akun live")
+    log("Mode live: diam di server ini, hanya terima buah dari master")
+    if not fbOn then log("Firebase belum diisi (Remote), master tidak bisa menemukan akun live") end
+    if isPrivate() then log("Akun live sedang di private server: master tidak akan datang. Pindah ke public server.") end
+    local fullSince = nil
+    while alive() and fbOn do
+        local now = os.time()
+        local players = #Players:GetPlayers()
+        local busy = tState ~= nil or now - lastTradeAt < 30
+        call("PUT", "/lives/" .. ME, { by = ME, jobId = game.JobId, placeId = game.PlaceId, players = players,
+            private = isPrivate(), t = now, ver = EGG_VER })
+        if players >= 8 and not busy then
+            fullSince = fullSince or now
+            setPhase("live", "Live: server penuh, master tidak bisa masuk")
+            if C.LiveFullHop ~= false and now - fullSince > 60 then
+                log("Server penuh lebih dari 60 detik, pindah ke server lain")
+                lastTeleportError = nil
+                pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
+                waitUntil(function() return lastTeleportError ~= nil end, 25)
+                fullSince = nil
+            end
+        else
+            fullSince = nil
+            setPhase("live", busy and "Live: menerima dari master" or "Live: menunggu master")
+        end
+        -- master di server ini: live yang mendekat
+        local approached = false
+        if tState == nil then
+            local okM, ms = call("GET", "/masters")
+            if okM and type(ms) == "table" then
+                for name, m in pairs(ms) do
+                    if type(m) == "table" and m.jobId == game.JobId and now - (tonumber(m.t) or 0) < 90 then
+                        local p = findPlayer(m.by or name)
+                        local tr = p and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+                        local me = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+                        if tr and me and (tr.Position - me.Position).Magnitude > 7 then goTo(tr.Position, 20, 4) end
+                        if tr then approached = true break end
+                    end
+                end
+            end
+        end
+        task.wait(approached and 2 or 5)
+    end
+end
 local function masterFlow()
     -- Master diam di satu server; akun utama yang datang ke sini untuk kirim points/barang.
     local MIN = tonumber(C.MasterMin) or 5000
@@ -1782,6 +1884,7 @@ local function masterFlow()
         local players = #Players:GetPlayers()
         call("PUT", "/masters/" .. ME, { by = ME, target = "", jobId = game.JobId, placeId = game.PlaceId,
             players = players, min = MIN, full = os.time() - fullSeenAt < 300, t = now, ver = EGG_VER, points = getPoints() })
+        if tState == nil and os.time() - lastTradeAt > 30 then local okL, errL = pcall(liveTripCheck) ITEM_FILTER = nil if not okL then log("Antar ke live error: " .. tostring(errL)) end end
         local busy = tState ~= nil or now - lastTradeAt < 30
         if players >= 8 and not busy then
             fullSince = fullSince or now
@@ -1874,7 +1977,7 @@ end
 
 local GARDEN_MIN_XP = tonumber(C.GardenMinXP) or 1e38 local GARDEN_FRUIT = C.GardenFruit or "Quantum Berry" local gardenLoggedFor = nil local potFullFor = nil -- 27 Des: buah matang yang sedang ditunggu karena tas penuh (dicatat sekali)
 local function bagFruitCount() local n = 0 for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do if holder then for _, t in ipairs(holder:GetChildren()) do if t:IsA("Tool") and t:GetAttribute("Fruit") ~= nil then n = n + 1 end end end end return n end
-local BAG_CAP = tonumber(C.BagCap) or ((C.Role == "master") and 400 or 200)
+local BAG_CAP = tonumber(C.BagCap) or ((C.Role == "master" or C.Role == "live") and 400 or 200)
 local function gardenLoop() if C.Garden == false then return end local announced = false while alive() do task.wait(5) if LP:GetAttribute("GardenUnlocked") ~= true then if not announced then log("Garden belum terbuka di akun ini, fitur pot dilewati") announced = true end task.wait(55) elseif tState == nil and os.time() - lastTradeAt > 20 then pcall(function() local plots = workspace:FindFirstChild("Plots") local plot = plots and plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId"))) local garden = plot and plot:FindFirstChild("Base") and plot.Base:FindFirstChild("Garden") local prompt = garden and garden:FindFirstChild("GardenPrompt", true) if not prompt then return end local planted = garden:FindFirstChild("PlantedFruit") local cur = tostring(LP:GetAttribute("GardenFruit") or "") if cur ~= "" and planted then local xp = tonumber(planted:GetAttribute("XP")) or 0 local pf = tostring(planted:GetAttribute("Fruit") or "") local pname = pf ~= "" and pf or cur:match('"Fruit":"([^"]+)"') local pneed = gardenNeed(pname) local wrong = pname ~= nil and pneed == nil if not gardenSeenOnce then gardenSeenOnce = true pcall(function() local okG, g = call("GET", "/garden/" .. ME) if okG and g == nil then call("PUT", "/garden/" .. ME, { fruit = pf, at = os.time(), xp0 = xp, partial = true }) end end) end if ((pneed and xp >= pneed) or wrong) and bagFruitCount() >= BAG_CAP then if potFullFor ~= pf .. "|" .. tostring(xp) then potFullFor = pf .. "|" .. tostring(xp) log("Pot: " .. tostring(pf) .. " XP " .. string.format("%.3g", xp) .. " sudah matang, tapi tas buah penuh (" .. BAG_CAP .. "), menunggu setor ke master") end elseif (pneed and xp >= pneed) or wrong then potFullFor = nil if gardenLoggedFor ~= planted then gardenLoggedFor = planted pcall(function() local okG, g = call("GET", "/garden/" .. ME) local at = okG and type(g) == "table" and tonumber(g.at) or nil call("POST", "/gardenlog/" .. ME, { t = os.time(), sec = at and (os.time() - at) or -1, xp = xp, xp0 = okG and type(g) == "table" and g.xp0 or nil, partial = okG and type(g) == "table" and g.partial or nil, mut = tostring(planted:GetAttribute("Mutation") or ""), fruit = pf, wrong = wrong }) call("DELETE", "/garden/" .. ME) end) end log("Pot: ambil " .. tostring(planted:GetAttribute("Fruit")) .. " XP " .. string.format("%.3g", xp) .. " mutasi " .. tostring(planted:GetAttribute("Mutation"))) firePrompt(prompt) waitUntil(function() return tostring(LP:GetAttribute("GardenFruit") or "") == "" end, 5) end elseif cur == "" then local pick, best, bestRank for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do if holder then for _, t in ipairs(holder:GetChildren()) do local need = t:IsA("Tool") and gardenNeed(t:GetAttribute("Fruit")) if need then local xp = tonumber(t:GetAttribute("XP")) or 0 local rank = t:GetAttribute("Fruit") == GARDEN_MAIN and 1 or 0 if xp < need and (not best or rank > bestRank or (rank == bestRank and xp > best)) then pick, best, bestRank = t, xp, rank end end end end end if not pick then return end local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid") if not hum then return end hum:EquipTool(pick) task.wait(0.4) firePrompt(prompt) if waitUntil(function() return tostring(LP:GetAttribute("GardenFruit") or "") ~= "" end, 5) then gardenLoggedFor = nil log("Pot: tanam " .. pick.Name) pcall(call, "PUT", "/garden/" .. ME, { fruit = pick.Name, at = os.time(), xp0 = best }) end pcall(function() hum:UnequipTools() end) end end) end end end if C.Role == "main" or C.Role == "master" then task.spawn(gardenLoop) end
 -- HAPUS BUAH SAMPAH (akun main): tas tidak penuh. Dihapus satu per satu lewat menu tas game (tanpa dapat uang).
 -- Iron Pinecone mutasi Normal (Giant boleh), Quantum Berry < 100 Ud. Buah Nebula/Divine/Glitched/Candy Cane tidak pernah dihapus.
@@ -2072,7 +2175,7 @@ if C.Role == "main" or C.Role == "master" then task.spawn(afterTutorial(claimLoo
     log("Role: " .. tostring(C.Role) .. (isPrivate() and " | private server" or " | public server"))
     -- 27 Des: main/master di akun yang belum tutorial: selesaikan tutorial dulu (diulang tiap 10 detik), lalu lanjut.
     -- Matikan dengan Tutorial = false di getgenv().EggHub.
-    if (C.Role == "main" or C.Role == "master") and C.Tutorial ~= false and not tutorialFinished() then
+    if (C.Role == "main" or C.Role == "master" or C.Role == "live") and C.Tutorial ~= false and not tutorialFinished() then
         log("Akun ini belum tutorial: jalankan tutorial dulu, setelah itu lanjut sebagai " .. tostring(C.Role))
         local tOk, attempt = runTutorial(), 1
         while alive() and not tOk and not tutorialFinished() do
@@ -2086,7 +2189,7 @@ if C.Role == "main" or C.Role == "master" then task.spawn(afterTutorial(claimLoo
         log("Tutorial selesai, lanjut sebagai " .. tostring(C.Role))
         notify("Tutorial selesai, lanjut sebagai " .. tostring(C.Role))
     end
-    if C.Role == "main" then mainFlow() elseif C.Role == "master" then masterFlow()
+    if C.Role == "main" then mainFlow() elseif C.Role == "master" then masterFlow() elseif C.Role == "live" then liveFlow()
     elseif C.Role == "tutorial" then
         -- hanya menyelesaikan tutorial (untuk akun baru yang mau dijadikan master/akun utama), lalu diam
         if tutorialFinished() then
