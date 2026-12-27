@@ -15,7 +15,7 @@ local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil
 local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
 local lastInboxN = -1 -- isi Market > My sales terakhir (dipakai master untuk prioritas)
 local lastInboxList = nil -- isi My sales yang belum di-claim, dikelompokkan { {n=nama, c=jumlah} } untuk web Trackstat
-local EGG_VER = "26des-1725" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
+local EGG_VER = "27des-1230" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -928,6 +928,28 @@ local function hasPremiumFruit()
     -- tas hampir penuh: setor buah selain Quantum Berry ke master supaya ada ruang lagi
     return total >= BAG_FULL and sendable > 0
 end
+-- 27 Des: barang paling langka dikirim duluan. Mutasi diurutkan dari yang paling umum (Shiny) sampai
+-- paling langka (Glitched/Jolly/Aurora); skor = mutasi tertinggi, lalu jumlah mutasi, lalu Giant %.
+-- Buah kebun yang sudah matang (Gravity Papaya >= 5 Dd, Quantum Berry >= 100 Ud) disetarakan dengan Nebula.
+local MUT_RANK = {}
+for i, m in ipairs({ "Shiny", "Wet", "Bloom", "Electric", "Chocolate", "Gold", "Toxic", "Candy Cane", "Diamond",
+    "Rainbow", "Volcanic", "Dark Matter", "Frozen", "Void", "Astral", "Nebula", "Divine", "Glitched", "Jolly", "Aurora" }) do
+    MUT_RANK[m] = i
+end
+local function rarityScore(t)
+    local best, n = 0, 0
+    local mut = tostring(t:GetAttribute("Mutation") or "")
+    for part in mut:gmatch("[^+,]+") do
+        part = part:match("^%s*(.-)%s*$")
+        if part ~= "" and part ~= "Normal" then
+            n = n + 1
+            best = math.max(best, MUT_RANK[part] or 0)
+        end
+    end
+    if t:GetAttribute("Fruit") ~= nil and isPremiumFruit(t) then best = math.max(best, MUT_RANK.Nebula) end
+    local giant = math.clamp(tonumber(t:GetAttribute("Giant")) or 0, 0, 1000)
+    return best * 100000 + n * 1000 + giant
+end
 local function myItems() local keptSpare = 0 -- Quantum Berry < 100 Ud tidak pernah dikirim (stok inkubator); yang >= 100 Ud dikirim ke master
     local list = {}
     for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
@@ -936,16 +958,19 @@ local function myItems() local keptSpare = 0 -- Quantum Berry < 100 Ud tidak per
                 if t:IsA("Tool") and not rejectedItems[t] then
                     local pid, eid = t:GetAttribute("PetId"), t:GetAttribute("EggId")
                     if FRUIT_ONLY and t:GetAttribute("Fruit") == nil then -- mode buah saja: pet/telur tidak dikirim
-                    elseif pid ~= nil then table.insert(list, { "pet", tostring(pid), t })
-                    elseif t:GetAttribute("Fruit") ~= nil and os.time() >= fruitFullUntil then if isGardenStock(t) then keptSpare = keptSpare + 1 else table.insert(list, { "fruit", t, t }) end
-                    elseif eid ~= nil then table.insert(list, { "egg", tostring(eid), t }) end
+                    elseif pid ~= nil then table.insert(list, { "pet", tostring(pid), t, rarityScore(t) })
+                    elseif t:GetAttribute("Fruit") ~= nil and os.time() >= fruitFullUntil then if isGardenStock(t) then keptSpare = keptSpare + 1 else table.insert(list, { "fruit", t, t, rarityScore(t) }) end
+                    elseif eid ~= nil then table.insert(list, { "egg", tostring(eid), t, rarityScore(t) }) end
                 end
             end
         end
     end
-    -- pet dulu, lalu telur, lalu buah
+    -- pet dulu, lalu telur, lalu buah; di dalam tiap jenis yang paling langka duluan
     local order = { pet = 1, egg = 2, fruit = 3 }
-    table.sort(list, function(x, y) return order[x[1]] < order[y[1]] end)
+    table.sort(list, function(x, y)
+        if order[x[1]] ~= order[y[1]] then return order[x[1]] < order[y[1]] end
+        return (x[4] or 0) > (y[4] or 0)
+    end)
     return list
 end
 myItemCount = function()
