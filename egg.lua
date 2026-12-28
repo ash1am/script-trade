@@ -15,7 +15,7 @@ local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil
 local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
 local lastInboxN = -1 -- isi Market > My sales terakhir (dipakai master untuk prioritas)
 local lastInboxList = nil -- isi My sales yang belum di-claim, dikelompokkan { {n=nama, c=jumlah} } untuk web Trackstat
-local EGG_VER = "28des-only" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
+local EGG_VER = "28des-panel" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -110,6 +110,7 @@ title.Font = Enum.Font.GothamBold
 title.TextSize = 14
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Text = "Egg Hub"
+title.TextTruncate = Enum.TextTruncate.AtEnd
 title.Parent = frame
 local stopBtn = Instance.new("TextButton")
 stopBtn.Size = UDim2.new(0, 56, 0, 22)
@@ -132,6 +133,35 @@ label.TextXAlignment = Enum.TextXAlignment.Left
 label.TextYAlignment = Enum.TextYAlignment.Top
 label.Text = ""
 label.Parent = frame
+-- 28 Des: panel kecil (bar judul saja) secara bawaan supaya tidak menghalangi layar; tombol +/- untuk buka/tutup.
+-- PanelOpen = true di getgenv().EggHub untuk membuka panel penuh sejak awal.
+do
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.new(0, 24, 0, 22)
+minBtn.Position = UDim2.new(1, -90, 0, 2)
+minBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
+minBtn.TextColor3 = Color3.new(1, 1, 1)
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextSize = 14
+minBtn.Parent = frame
+local panelCollapsed = C.PanelOpen ~= true
+local function applyPanel()
+    if panelCollapsed then
+        frame.Size = UDim2.new(0, 220, 0, 26)
+        title.Size = UDim2.new(1, -100, 0, 26)
+        label.Visible = false
+        minBtn.Text = "+"
+    else
+        frame.Size = UDim2.new(0, 340, 0, 240)
+        title.Size = UDim2.new(1, -100, 0, 26)
+        label.Visible = true
+        minBtn.Text = "-"
+    end
+end
+minBtn.MouseButton1Click:Connect(function() panelCollapsed = not panelCollapsed applyPanel() end)
+frame.Position = UDim2.new(0, 10, 0, 70)
+applyPanel()
+end
 
 local lines, recentLog = {}, {}
 local function log(s)
@@ -813,6 +843,8 @@ local function clickAt(tool, worldPos)
     if hum then pcall(function() hum.TargetPoint = worldPos end) end
     local cam = workspace.CurrentCamera
     local clicked = false
+    local guiWas = gui.Enabled
+    gui.Enabled = false -- panel jangan menghalangi klik
     if VIM and cam then
         pcall(function()
             local old = cam.CFrame
@@ -832,6 +864,7 @@ local function clickAt(tool, worldPos)
         end)
     end
     if not clicked then pcall(function() tool:Activate() end) end
+    gui.Enabled = guiWas
 end
 local function placeTool(pred, label, step)
     local tool = holdTool(pred, label)
