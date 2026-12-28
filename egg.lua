@@ -15,7 +15,7 @@ local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil
 local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
 local lastInboxN = -1 -- isi Market > My sales terakhir (dipakai master untuk prioritas)
 local lastInboxList = nil -- isi My sales yang belum di-claim, dikelompokkan { {n=nama, c=jumlah} } untuk web Trackstat
-local EGG_VER = "28des-tut-b" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
+local EGG_VER = "28des-tut-c" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -554,6 +554,8 @@ local function equipAxe()
     return nil
 end
 
+local runTutorial
+do -- blok: fungsi bantu tutorial tidak ikut dihitung ke batas 200 variabel lokal Luau
 local function streamAround(pos) if pos then pcall(function() LP:RequestStreamAroundAsync(pos) end) end end
 local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
 
@@ -855,7 +857,7 @@ local function placeTool(pred, label, step)
 end
 
 local tutTrainUpgraded, lastTrainUp, trainUps, trainSide = false, 0, 0, 0
-local function runTutorial()
+runTutorial = function()
     if tutorialFinished() then return true end
     setPhase("tutorial", "Tutorial")
     local conns = {}
@@ -963,6 +965,7 @@ local function runTutorial()
     log("TutorialHud = " .. tostring(tutorialHud()))
     return tutorialFinished()
 end
+end -- akhir blok tutorial
 
 ---------------------------------------------------------------- trade
 local Trade = remote("Trade")
