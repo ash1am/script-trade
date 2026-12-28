@@ -15,7 +15,7 @@ local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil
 local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
 local lastInboxN = -1 -- isi Market > My sales terakhir (dipakai master untuk prioritas)
 local lastInboxList = nil -- isi My sales yang belum di-claim, dikelompokkan { {n=nama, c=jumlah} } untuk web Trackstat
-local EGG_VER = "28des-rule" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
+local EGG_VER = "28des-tut" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -512,6 +512,9 @@ pcall(function()
 end)
 
 ---------------------------------------------------------------- tutorial
+-- 28 Des: tutorial ditulis ulang mengikuti tutorial script SDK W Service (yang sudah matang), dengan API executor.
+-- Langkah dikendalikan atribut TutorialStep: Chop/Axe/Tree -> Home -> Feed -> Take -> PlaceEgg -> Hatch -> PlacePet
+-- -> Upgrade -> Train. Semua jalan kaki biasa (pathfinding), tanpa teleport. BuyHatchPrompt (Robux) tidak disentuh.
 local function tutorialHud() return tonumber(LP:GetAttribute("TutorialHud")) or 0 end
 local function tradeUnlocked()
     for _, p in ipairs(Players:GetPlayers()) do
@@ -524,6 +527,7 @@ local function tradeUnlocked()
     return false
 end
 local function tutorialFinished() return tutorialHud() >= 3 or tradeUnlocked() end
+local function tStep() local s = LP:GetAttribute("TutorialStep") return s ~= nil and tostring(s) or nil end
 
 local function equipAxe()
     local char = LP.Character
@@ -550,234 +554,414 @@ local function equipAxe()
     return nil
 end
 
-local function walkTo(pos, timeout)
-    local char = LP.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if not hum or not pos then return end
-    local done = false
-    local conn = hum.MoveToFinished:Connect(function() done = true end)
-    hum:MoveTo(pos)
-    local t0 = tick()
-    while not done and tick() - t0 < (timeout or 10) do
-        task.wait(0.2)
-        if tick() - t0 > 7 then hum:MoveTo(pos) end
+local function streamAround(pos) if pos then pcall(function() LP:RequestStreamAroundAsync(pos) end) end end
+local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
+
+-- alat di tas / tangan
+local function tIsAxe(t) return t.Name:lower():find("axe") ~= nil end
+local function tIsFruit(t) return t:GetAttribute("Fruit") ~= nil end
+local function tIsEgg(t) return t:GetAttribute("EggId") ~= nil or (t:GetAttribute("PetId") == nil and t.Name:lower():find("egg") ~= nil) end
+local function tIsPet(t)
+    if t:GetAttribute("PetId") ~= nil then return true end
+    local n = t.Name:lower()
+    return not (tIsAxe(t) or tIsFruit(t) or tIsEgg(t) or n == "bat" or n == "trap")
+end
+local function findTool(pred)
+    for _, holder in ipairs({ LP.Character, LP:FindFirstChildOfClass("Backpack") }) do
+        if holder then
+            for _, t in ipairs(holder:GetChildren()) do
+                if t:IsA("Tool") and pred(t) then return t, holder == LP.Character end
+            end
+        end
     end
-    conn:Disconnect()
+end
+local function toolList()
+    local out = {}
+    for _, holder in ipairs({ LP:FindFirstChildOfClass("Backpack"), LP.Character }) do
+        if holder then for _, t in ipairs(holder:GetChildren()) do if t:IsA("Tool") then table.insert(out, t.Name) end end end
+    end
+    return table.concat(out, ", ")
+end
+local function holdTool(pred, label)
+    local t, inHand = findTool(pred)
+    if not t then log("Alat tidak ada: " .. label .. " | tas: " .. toolList()) return nil end
+    if not inHand then
+        local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+        if hum then pcall(function() hum:EquipTool(t) end) end
+        task.wait(0.4)
+    end
+    return t
+end
+local function unequipAll()
+    local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+    if hum then pcall(function() hum:UnequipTools() end) end
 end
 
-local function runTutorial()
-    if tutorialFinished() then return true end
-    setPhase("tutorial", "Tutorial")
-    local fell, picked, hatched = false, false, false
-    local conns = {}
-    local function on(name, fn)
-        local r = remote(name)
-        if r and r:IsA("RemoteEvent") then table.insert(conns, r.OnClientEvent:Connect(fn)) end
-    end
-    local treePosNow
-    on("TreeFell", function(tree, who)
-        if who == LP then fell = true return end
-        local p = typeof(tree) == "Instance" and posOf(tree)
-        if p and treePosNow and (p - treePosNow).Magnitude < 6 then fell = true end
-    end)
-    on("Notify", function(msg)
-        if type(msg) ~= "string" then return end
-        if msg:lower():find("secured") then picked = true end
-        log("Game: " .. msg:sub(1, 70))
-    end)
-    on("HatchReveal", function(info)
-        if type(info) == "table" and (info.owner == nil or info.owner == LP.UserId) then hatched = true end
-    end)
-    local function cleanup() for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end end
-
-    local function goBase()
-        local Travel = remote("Travel")
-        if Travel then pcall(Travel.FireServer, Travel, "Base") task.wait(2.5) end
-    end
-    local plot
-    local function incubatorStage()
-
+-- plot & prompt
+local function myPlot()
     local plots = workspace:FindFirstChild("Plots")
-    if plots and LP:GetAttribute("PlotId") then
-        plot = plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId")))
+    local pid = LP:GetAttribute("PlotId")
+    return plots and pid and plots:FindFirstChild("Plot" .. tostring(pid)) or nil
+end
+local function plotCenter()
+    local plot = myPlot()
+    if not plot then return nil end
+    local base = plot:FindFirstChild("Base") or plot
+    local s, n = Vector3.zero, 0
+    for _, d in ipairs(base:GetDescendants()) do
+        if d:IsA("BasePart") then s = s + d.Position n = n + 1 if n >= 60 then break end end
     end
-    if plots and not plot then
-        for _, pl in ipairs(plots:GetChildren()) do
-            for _, v in pairs(pl:GetAttributes()) do
-                if v == LP.UserId or v == LP.Name then plot = pl end
-            end
-        end
-        if not plot then
-            local r, bd = hrp(), nil
-            for _, pl in ipairs(plots:GetChildren()) do
-                local p = posOf(pl)
-                if p then
-                    local d = (p - r.Position).Magnitude
-                    if not bd or d < bd then plot, bd = pl, d end
-                end
-            end
-        end
+    return n > 0 and s / n or nil
+end
+local function tutGoBase()
+    local Travel = remote("Travel")
+    if Travel then pcall(Travel.FireServer, Travel, "Base") task.wait(2.5) end
+end
+local function atBase()
+    local c, r = plotCenter(), LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if c and r and flatDist(c, r.Position) > 70 then tutGoBase() end
+end
+local function promptByName(name, folder)
+    local plot = myPlot()
+    local root = plot and (folder and plot:FindFirstChild(folder) or plot)
+    if not root then return nil end
+    for _, d in ipairs(root:GetDescendants()) do
+        if d:IsA("ProximityPrompt") and d.Name == name then return d end
     end
-    if not plot then log("Plot tidak ditemukan") return false end
+end
+local function promptTexts()
+    local plot, out = myPlot(), {}
+    if plot then for _, d in ipairs(plot:GetDescendants()) do if d:IsA("ProximityPrompt") then table.insert(out, d.Name .. ":" .. tostring(d.ActionText)) end end end
+    return table.concat(out, ", ")
+end
+local function waitStepChange(from, timeout)
+    return waitUntil(function() return tStep() ~= from or tutorialFinished() end, timeout or 8)
+end
 
-    -- tahap inkubator: feed -> take egg -> hatch (prompt dicari di seluruh plot)
-    local function plotPrompts()
-        local res = {}
-        for _, d in ipairs(plot:GetDescendants()) do
-            if d:IsA("ProximityPrompt") and d.Enabled then
-                table.insert(res, d)
-            end
-        end
-        return res
+-- pohon & buah tutorial
+local function treeList()
+    local out = {}
+    local lobby = workspace:FindFirstChild("Lobby")
+    local zones = lobby and lobby:FindFirstChild("TreeZones")
+    for _, z in ipairs(zones and zones:GetChildren() or {}) do
+        local trees = z:FindFirstChild("Trees")
+        for _, t in ipairs(trees and trees:GetChildren() or {}) do table.insert(out, t) end
     end
-    local fed, took = false, false
-    -- Baca status dari game, jangan hanya andalkan pesan "secured".
-    -- Kalau TutorialStep sudah lewat tahap tebang, berarti buah sudah di tangan: jangan balik ke pohon.
-    local stepNow = tostring(LP:GetAttribute("TutorialStep") or "")
-    local carrying = (stepNow == "Home" or stepNow == "Feed" or stepNow == "Take"
-        or stepNow == "PlaceEgg" or stepNow == "Hatch")
-    if carrying then picked = true end
-    local needFruit = not picked and not carrying
-    local plantTries = 0
-    local t0, lastDump = tick(), 0
-    while alive() and not hatched and tick() - t0 < 150 do
-        local hatchP, takeP, feedP, plantP
-        for _, d in ipairs(plotPrompts()) do
-            local a = (d.ActionText or ""):lower()
-            if a:find("plant") then plantP = d
-            elseif a:find("hatch") then hatchP = d
-            elseif a:find("take") then takeP = d
-            elseif a:find("^feed") then feedP = d end
+    return out
+end
+local function tutorialTreePos()
+    local v = LP:GetAttribute("TutorialTree")
+    if typeof(v) == "Vector3" then return v end
+    if v == nil then return nil end
+    local a, b, c = tostring(v):match("([%-%d%.e]+)%s*,%s*([%-%d%.e]+)%s*,%s*([%-%d%.e]+)")
+    return a and Vector3.new(tonumber(a), tonumber(b), tonumber(c)) or nil
+end
+local function treeNear(pos)
+    -- pohon tutorial milik sendiri punya atribut OnlyFor = UserId
+    local best, bd
+    for _, t in ipairs(treeList()) do
+        local owner = t:GetAttribute("OnlyFor")
+        local p = (owner == nil or tonumber(owner) == LP.UserId) and posOf(t) or nil
+        if p and owner ~= nil then return t end
+        if p and pos then
+            local d = flatDist(p, pos)
+            if not bd or d < bd then best, bd = t, d end
         end
-        if tick() - lastDump > 20 then
-            lastDump = tick()
-            local names = {}
-            for _, d in ipairs(plotPrompts()) do table.insert(names, d.ActionText) end
-            log("Prompt di plot: " .. (#names > 0 and table.concat(names, ", ") or "(tidak ada)"))
+    end
+    return best
+end
+local function ownFruitPrompts(nearPos)
+    -- hanya buah milik sendiri (OnlyFor = UserId); buah orang lain punya BuyPrompt berbayar
+    local list = {}
+    local gf = workspace:FindFirstChild("GroundFruits")
+    for _, fruit in ipairs(gf and gf:GetChildren() or {}) do
+        local owner = fruit:GetAttribute("OnlyFor")
+        local p = (owner ~= nil and tonumber(owner) == LP.UserId) and posOf(fruit) or nil
+        if p and (not nearPos or (p - nearPos).Magnitude < 80) then
+            local pr = fruit:FindFirstChildWhichIsA("ProximityPrompt", true)
+            if pr then table.insert(list, { pr = pr, d = nearPos and (p - nearPos).Magnitude or 0 }) end
         end
-        if plantP and (took or plantTries < 2) and plantTries < 6 then
-            plantTries = plantTries + 1
-            log("Tanam telur (" .. plantTries .. ")")
-            firePrompt(plantP)
-            task.wait(3)
-        elseif hatchP then
-            log("Hatch telur")
-            firePrompt(hatchP)
-            waitUntil(function() return hatched end, 5)
-        elseif takeP and not took then
-            log("Ambil telur")
-            firePrompt(takeP)
-            took = true
-            task.wait(1.5)
-        elseif not feedP and not takeP and not hatchP and not took and needFruit and tick() - t0 > 8 then
-            log("Inkubator butuh buah, ke pohon dulu")
-            break
-        elseif feedP and not fed and not took then
-            log("Feed inkubator")
-            firePrompt(feedP)
-            fed = true
-            task.wait(1.5)
+    end
+    table.sort(list, function(x, y) return x.d < y.d end)
+    return list
+end
+
+local tutFelled, tutStartPos = false, nil
+do
+    local tf = remote("TreeFell")
+    if tf and tf:IsA("RemoteEvent") then
+        tf.OnClientEvent:Connect(function(_, who) if who == LP then tutFelled = true end end)
+    end
+end
+
+local function bringHome(treePos)
+    -- pungut buah sendiri (jalan mendekat dulu), lalu jalan pulang bertahap sampai step lewat Chop/Home
+    if not findTool(tIsFruit) then
+        for _ = 1, 6 do
+            local list = ownFruitPrompts(treePos)
+            if #list > 0 then
+                log("Ambil buah tutorial")
+                firePrompt(list[1].pr)
+                task.wait(0.5)
+                break
+            end
+            task.wait(0.5)
+        end
+    end
+    local target = tutStartPos or plotCenter()
+    log("Bawa buah keluar area pohon")
+    local t0 = tick()
+    while alive() and tick() - t0 < 40 do
+        local st = tStep()
+        if st ~= nil and st ~= "Chop" and st ~= "Home" then break end
+        local r = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        if target and r then
+            local d = Vector3.new(target.X - r.Position.X, 0, target.Z - r.Position.Z)
+            if d.Magnitude > 6 then
+                local step = d.Unit * math.min(20, d.Magnitude)
+                goTo(r.Position + step, 6, 3)
+            else
+                target = plotCenter()
+                task.wait(0.5)
+            end
         else
             task.wait(1)
         end
     end
-    return hatched
-    end -- incubatorStage
+    tutGoBase()
+    if tStep() == "Chop" then
+        tutFelled = false
+        log("Buah belum terbawa, tebang ulang")
+    end
+end
 
-    -- mulai dari inkubator: tanam telur dulu (akun baru), atau lanjut tahap telur kalau sudah lewat tebang
-    goBase()
-    if incubatorStage() then cleanup() waitUntil(tutorialFinished, 15) return true end
+local function chopTutorialTree()
+    if tutFelled then bringHome(nil) return end
+    if not findTool(tIsAxe) then log("Axe tidak ada | tas: " .. toolList()) task.wait(3) return end
+    local tp = tutorialTreePos()
+    local tree
+    if tp then
+        local function close(t) local q = t and posOf(t) return q ~= nil and flatDist(q, tp) <= 15 end
+        tree = treeNear(tp)
+        if not close(tree) then
+            streamAround(tp)
+            tree = treeNear(tp)
+            if not close(tree) then
+                log("Jalan ke area pohon tutorial")
+                goTo(tp + Vector3.new(0, 0, 8), 45, 10)
+                tree = treeNear(tp)
+            end
+        end
+    else
+        tree = treeNear(nil)
+    end
+    if not tree then log("Pohon tutorial tidak ketemu") task.wait(3) return end
+    local p = posOf(tree)
     local TreeChop = remote("TreeChop")
-    if not TreeChop then log("Remote TreeChop tidak ada") cleanup() return false end
-
-    local function nearestTree(skip)
-        local r = hrp()
-        local cands = {}
-        for round = 1, 6 do
-            local zones = workspace:FindFirstChild("Lobby") and workspace.Lobby:FindFirstChild("TreeZones")
-            local root = zones and (zones:FindFirstChild("Zone1") or zones) or workspace
-            for _, m in ipairs(root:GetDescendants()) do
-                if m:IsA("Model") and m.Name == "Apple Tree" and not skip[m] then
-                    local p = posOf(m)
-                    if p then table.insert(cands, { m = m, d = (p - r.Position).Magnitude }) end
-                end
-            end
-            if #cands == 0 and root ~= workspace then
-                for _, m in ipairs(workspace:GetDescendants()) do
-                    if m:IsA("Model") and m.Name == "Apple Tree" and not skip[m] then
-                        local p = posOf(m)
-                        if p then table.insert(cands, { m = m, d = (p - r.Position).Magnitude }) end
-                    end
-                end
-            end
-            if #cands > 0 then break end
-            -- area pohon mungkin belum termuat: kembali ke spawn/lobby lalu tunggu
-            if round == 2 then
-                local Travel = remote("Travel")
-                if Travel then pcall(Travel.FireServer, Travel, "Lobby") end
-            end
-            task.wait(5)
-        end
-        if #cands == 0 then return nil end
-        table.sort(cands, function(a, b) return a.d < b.d end)
-        return cands[math.random(1, math.min(#cands, 4))].m
+    if not TreeChop then log("Remote TreeChop tidak ada") task.wait(3) return end
+    tutStartPos = tutStartPos or (LP.Character and LP.Character:FindFirstChild("HumanoidRootPart") and LP.Character.HumanoidRootPart.Position)
+    log("Tebang " .. tree.Name)
+    holdTool(tIsAxe, "axe")
+    goTo(p, 45, 6)
+    local before = tStep()
+    local t0, n = tick(), 0
+    while alive() and tick() - t0 < 30 and not tutFelled and tStep() == before do
+        n = n + 1
+        pcall(TreeChop.FireServer, TreeChop, tree)
+        if n % 4 == 0 and #ownFruitPrompts(p) > 0 then tutFelled = true break end
+        task.wait(0.45 + math.random() * 0.2)
     end
+    if not tree.Parent or tStep() ~= before then tutFelled = true end
+    if tutFelled then bringHome(p) end
+end
 
-    local treePos, skip = nil, {}
-    for attempt = 1, 4 do
-        if not alive() or fell then break end
-        local tree = nearestTree(skip)
-        if not tree then log("Pohon tidak ditemukan") break end
-        skip[tree] = true
-        treePos = tree:GetPivot().Position
-        treePosNow = treePos
-        local tool = equipAxe()
-        log("Menebang " .. tree.Name .. " (" .. attempt .. "), alat " .. tostring(tool))
-        goTo(treePos)
-        local t0 = tick()
-        while alive() and not fell and tick() - t0 < 25 do
-            if not tree.Parent then fell = true break end
-            pcall(TreeChop.FireServer, TreeChop, tree)
-            task.wait(0.35)
-        end
+-- kandang (pen): di balik pagar Enclosure, pintunya di antara dua GatePost
+local placeGood = nil
+local function penPoints()
+    local plot = myPlot()
+    if not plot then return {} end
+    local base = plot:FindFirstChild("Base")
+    local enc = base and base:FindFirstChild("Enclosure")
+    local spawnP = plot:FindFirstChild("Spawn")
+    if not enc then return {} end
+    local s, n = Vector3.zero, 0
+    for _, c in ipairs(enc:GetChildren()) do
+        if c.Name == "GatePost" and c:IsA("BasePart") then s = s + c.Position n = n + 1 end
     end
-    if not fell then log("Gagal menebang, pastikan kapak dipegang") cleanup() return false end
-    log("Pohon tumbang")
-
-    task.wait(1.5)
-    for _ = 1, 3 do
-        if not alive() or picked then break end
-        local gf = workspace:FindFirstChild("GroundFruits")
-        local list = {}
-        if gf then
-            for _, d in ipairs(gf:GetDescendants()) do
-                if d:IsA("ProximityPrompt") and d.Enabled then
-                    local p = posOf(d.Parent)
-                    if p and (not treePos or (p - treePos).Magnitude < 80) then table.insert(list, d) end
-                end
+    if n == 0 then return {} end
+    local gate = s / n
+    local sp = (spawnP and posOf(spawnP)) or plotCenter()
+    if not sp then return {} end
+    local dir = Vector3.new(gate.X - sp.X, 0, gate.Z - sp.Z)
+    if dir.Magnitude < 1 then return {} end
+    dir = dir.Unit
+    local side = Vector3.new(-dir.Z, 0, dir.X)
+    local y = sp.Y + 3
+    local g = Vector3.new(gate.X, y, gate.Z)
+    local out = { g - dir * 6 }
+    for _, d in ipairs({ 12, 20, 30, 40 }) do table.insert(out, g + dir * d) end
+    for _, k in ipairs({ -15, 15 }) do table.insert(out, g + dir * 20 + side * k) end
+    return out
+end
+-- klik dengan alat di tangan ke titik di dalam kandang ("Go to your pen to drop it")
+local VIM = nil
+pcall(function() VIM = game:GetService("VirtualInputManager") end)
+local function clickAt(tool, worldPos)
+    local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+    if hum then pcall(function() hum.TargetPoint = worldPos end) end
+    local cam = workspace.CurrentCamera
+    local clicked = false
+    if VIM and cam then
+        pcall(function()
+            local old = cam.CFrame
+            cam.CFrame = CFrame.lookAt(worldPos + Vector3.new(0, 18, 10), worldPos)
+            task.wait(0.05)
+            local v, onScreen = cam:WorldToViewportPoint(worldPos)
+            if onScreen then
+                VIM:SendMouseMoveEvent(v.X, v.Y, game)
+                task.wait(0.03)
+                VIM:SendMouseButtonEvent(v.X, v.Y, 0, true, game, 1)
+                task.wait(0.05)
+                VIM:SendMouseButtonEvent(v.X, v.Y, 0, false, game, 1)
+                clicked = true
+            end
+            task.wait(0.1)
+            cam.CFrame = old
+        end)
+    end
+    if not clicked then pcall(function() tool:Activate() end) end
+end
+local function placeTool(pred, label, step)
+    local tool = holdTool(pred, label)
+    if not tool then task.wait(2) return end
+    local pts = penPoints()
+    if #pts == 0 then log("Kandang (Enclosure) tidak ketemu") task.wait(3) return end
+    if placeGood then table.insert(pts, 2, placeGood) end
+    for i, p in ipairs(pts) do
+        if not alive() or tStep() ~= step then break end
+        streamAround(p)
+        goTo(p, 30, 3)
+        if i > 1 then
+            tool = holdTool(pred, label)
+            if tool then clickAt(tool, p - Vector3.new(0, 3, 0)) end
+            if waitStepChange(step, 3) then
+                placeGood = p
+                log(label .. " ditaruh di kandang (titik " .. i .. ")")
+                return
             end
         end
-        if #list == 0 then task.wait(1) end
-        for _, p in ipairs(list) do
-            if picked or not alive() then break end
-            firePrompt(p)
-            task.wait(0.5)
-            -- bawa buah berjalan keluar dari area pohon sebelum "curtain" menutup
-            local plots = workspace:FindFirstChild("Plots")
-            local pl = plots and LP:GetAttribute("PlotId") and plots:FindFirstChild("Plot" .. tostring(LP:GetAttribute("PlotId")))
-            local target = pl and posOf(pl)
-            if target then goTo(target, 25) end
-            if waitUntil(function() return picked end, 4) then break end
-        end
     end
-    log(picked and "Buah didapat" or "Buah belum terambil, lanjut")
+    log(label .. " belum tertaruh, coba lagi")
+end
 
-    goBase()
-    incubatorStage()
-    cleanup()
-    if hatched then waitUntil(tutorialFinished, 15) end
+local tutTrainUpgraded, lastTrainUp, trainUps, trainSide = false, 0, 0, 0
+local function runTutorial()
+    if tutorialFinished() then return true end
+    setPhase("tutorial", "Tutorial")
+    local conns = {}
+    local nt = remote("Notify")
+    if nt and nt:IsA("RemoteEvent") then
+        table.insert(conns, nt.OnClientEvent:Connect(function(msg) if type(msg) == "string" then log("Game: " .. msg:sub(1, 70)) end end))
+    end
+    local function fire(name, ...) local r = remote(name) if r and r:IsA("RemoteEvent") then pcall(r.FireServer, r, ...) return true end log("Remote " .. name .. " tidak ada") return false end
+    local t0, last, since = tick(), "?", tick()
+    while alive() and not tutorialFinished() and tick() - t0 < 900 do
+        local st = tStep()
+        if st ~= last then
+            log("TutorialStep = " .. tostring(st) .. ", HUD " .. tutorialHud())
+            last, since = st, tick()
+            setPhase("tutorial", "Tutorial: " .. tostring(st or "mulai"))
+        end
+        if st == nil or st == "Chop" or st == "Axe" or st == "Tree" then
+            chopTutorialTree()
+        elseif st == "Home" then
+            bringHome(nil)
+        elseif st == "Feed" then
+            atBase()
+            local pr = promptByName("EggPrompt", "Incubators")
+            if pr then
+                holdTool(tIsFruit, "buah")
+                firePrompt(pr)
+            else
+                log("EggPrompt tidak ada: " .. promptTexts())
+                task.wait(2)
+            end
+            waitStepChange("Feed", 8)
+        elseif st == "Take" then
+            atBase()
+            unequipAll()
+            task.wait(0.3)
+            local pr = promptByName("EggPrompt", "Incubators")
+            if pr then firePrompt(pr) else task.wait(2) end
+            waitStepChange("Take", 10)
+        elseif st == "PlaceEgg" then
+            atBase()
+            placeTool(tIsEgg, "Telur", "PlaceEgg")
+        elseif st == "Hatch" then
+            atBase()
+            local pr = promptByName("HatchPrompt", "Eggs") or promptByName("HatchPrompt")
+            if not pr then
+                local p = placeGood or penPoints()[1]
+                if p then streamAround(p) goTo(p, 30, 4) task.wait(1) end
+                pr = promptByName("HatchPrompt", "Eggs") or promptByName("HatchPrompt")
+            end
+            if pr then firePrompt(pr) else log("HatchPrompt tidak ada: " .. promptTexts()) task.wait(2) end
+            waitStepChange("Hatch", 6)
+        elseif st == "PlacePet" then
+            atBase()
+            placeTool(tIsPet, "Pet", "PlacePet")
+        elseif st == "Upgrade" then
+            fire("TrainUpgrade")
+            waitStepChange("Upgrade", 6)
+        elseif st == "Train" then
+            if not tutTrainUpgraded then
+                tutTrainUpgraded = true
+                log("Upgrade Training")
+                fire("TrainUpgrade")
+                task.wait(1.5)
+            end
+            local plot = myPlot()
+            local base = plot and plot:FindFirstChild("Base")
+            local tr = base and base:FindFirstChild("Training")
+            local tlog = tr and tr:FindFirstChild("TrainingLog")
+            if tlog then
+                unequipAll()
+                local lp = posOf(tlog)
+                if lp then
+                    -- coba dari 4 sisi bergantian (satu sisi bisa terhalang dinding)
+                    trainSide = trainSide % 4 + 1
+                    local o = ({ Vector3.new(0, 0, 4), Vector3.new(4, 0, 0), Vector3.new(0, 0, -4), Vector3.new(-4, 0, 0) })[trainSide]
+                    streamAround(lp)
+                    goTo(lp + o, 30, 2.5)
+                end
+                for _ = 1, 6 do
+                    fire("TrainHit", tlog)
+                    task.wait(0.4)
+                    if tStep() ~= "Train" or tutorialFinished() then break end
+                end
+                if tStep() == "Train" and tick() - lastTrainUp > 60 and trainUps < 3 then
+                    lastTrainUp, trainUps = tick(), trainUps + 1
+                    log("Upgrade Training lagi | TrainingLevel " .. tostring(LP:GetAttribute("TrainingLevel")))
+                    fire("TrainUpgrade")
+                    task.wait(1.5)
+                end
+            else
+                log("TrainingLog tidak ada")
+                task.wait(3)
+            end
+        else
+            log("TutorialStep tidak dikenal: " .. tostring(st) .. " | prompt: " .. promptTexts())
+            task.wait(3)
+        end
+        if tick() - since > 90 then
+            log("Macet di " .. tostring(st) .. " | tas: " .. toolList() .. " | prompt: " .. promptTexts())
+            since = tick()
+        end
+        task.wait()
+    end
+    for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     log("TutorialHud = " .. tostring(tutorialHud()))
-    return tutorialFinished() or hatched
+    return tutorialFinished()
 end
 
 ---------------------------------------------------------------- trade
