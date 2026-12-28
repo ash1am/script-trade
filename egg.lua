@@ -15,7 +15,7 @@ local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil
 local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
 local lastInboxN = -1 -- isi Market > My sales terakhir (dipakai master untuk prioritas)
 local lastInboxList = nil -- isi My sales yang belum di-claim, dikelompokkan { {n=nama, c=jumlah} } untuk web Trackstat
-local EGG_VER = "28des-nopts" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
+local EGG_VER = "28des-only" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -1140,6 +1140,17 @@ local function ruleMatch(t, r)
     local conds = {}
     if tonumber(r.minXP) then table.insert(conds, (tonumber(t:GetAttribute("XP")) or 0) >= tonumber(r.minXP)) end
     if tonumber(r.minGiant) then table.insert(conds, giantOf(t) >= tonumber(r.minGiant)) end
+    if tonumber(r.maxXP) then table.insert(conds, (tonumber(t:GetAttribute("XP")) or 0) < tonumber(r.maxXP)) end
+    if type(r.onlyMuts) == "table" and #r.onlyMuts > 0 then
+        -- semua mutasi buah harus ada di daftar ini (minimal satu); "Normal" diabaikan
+        local okSet, any, allIn = {}, false, true
+        for _, m in ipairs(r.onlyMuts) do okSet[tostring(m)] = true end
+        for part in tostring(t:GetAttribute("Mutation") or ""):gmatch("[^+,]+") do
+            part = part:match("^%s*(.-)%s*$")
+            if part ~= "" and part ~= "Normal" then any = true if not okSet[part] then allIn = false end end
+        end
+        table.insert(conds, any and allIn)
+    end
     if type(r.muts) == "table" and #r.muts > 0 then
         local hit, txt = false, t.Name .. " " .. tostring(t:GetAttribute("Mutation") or "")
         for _, m in ipairs(r.muts) do if txt:find(tostring(m), 1, true) then hit = true break end end
