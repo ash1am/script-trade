@@ -15,7 +15,7 @@ local LP = Players.LocalPlayer local fullSeenAt, masterFullUntil, fruitFullUntil
 local mainWaitSince = nil -- akun utama sedang menunggu master di server sepi (sejak kapan)
 local lastInboxN = -1 -- isi Market > My sales terakhir (dipakai master untuk prioritas)
 local lastInboxList = nil -- isi My sales yang belum di-claim, dikelompokkan { {n=nama, c=jumlah} } untuk web Trackstat
-local EGG_VER = "28des-tut-c" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
+local EGG_VER = "28des-nopts" -- dilaporkan ke /mains dan /masters supaya ketahuan akun yang masih pakai script lama
 
 if getgenv().EggHubRunning then
     getgenv().EggHubRunning.stop = true
@@ -1086,7 +1086,9 @@ local MAIN_KEEP = tonumber(C.MainKeep) or 50000
 -- melaporkan saldonya (script lama) tidak dikirimi points.
 local MASTER_CAP = tonumber(C.MasterCap) or 30000
 local PTS_TRIP = tonumber(C.PtsTrip) or 5000
+local SEND_RULE, sendRuleAt = nil, 0 -- aturan kirim dari /sendrule (lihat di bawah); points = false -> tidak kirim points
 local function ptsFor(mi, pts)
+    if SEND_RULE and SEND_RULE.points == false then return 0 end
     local mp = mi and tonumber(mi.points)
     if not SEND_PTS or not mp then return 0 end
     return math.max(0, math.min(pts - MAIN_KEEP, MASTER_CAP - mp))
@@ -1118,7 +1120,6 @@ local BAG_FULL = tonumber(C.BagFull) or 180 -- tas buah akun main maks 200: mula
 --   names = {"Gravity Papaya"} (nama buah), match = "all" (semua syarat) / "any" (salah satu),
 --   sort = "xp" (XP terbesar duluan) / "giant" (Giant % terbesar duluan) / "rarity" (bawaan)
 -- Kosongkan /sendrule/<role> untuk kembali ke aturan bawaan. Dibaca ulang tiap 60 detik.
-local SEND_RULE, sendRuleAt = nil, 0
 local function giantOf(t)
     local g = tonumber(t:GetAttribute("Giant")) if g then return g end
     return tonumber(t.Name:match("Giant%s*%+?(%d+)%%")) or 0
